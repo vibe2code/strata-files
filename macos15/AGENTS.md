@@ -37,9 +37,12 @@ The deployment target is macOS 15.4 and the SDK is macOS 26, so the compiler nam
 ## Building and checking
 
 - This Mac may not be able to build (it needs Xcode 26.4 or later and several gigabytes). The workflows are the
-  build: **macOS 15 availability report** lists every missing `#available` in all modules at once (pick the
-  `macos-26-intel` runner when the Apple silicon ones are busy), and **macOS 15 release** with `publish` off builds the
-  app and launches it on a macOS 15 runner without publishing anything.
+  build: **macOS 15 availability report** lists every missing `#available` in all modules at once, in about a
+  quarter of an hour, and **macOS 15 release** with `publish` off builds the app and launches it on a macOS 15 runner
+  without publishing anything, in about three quarters.
+- Both run on Intel runners, because GitHub rarely has an Apple silicon one free. The launch job starts an Intel
+  copy of the app; `macos15/check-imports.py` checks the Apple silicon app's symbols when run on an Apple silicon
+  Mac with macOS 15.
 - The launch job's artifact holds a picture of the app's window on macOS 15. Look at it after a change to anything
   visible: macOS 15 has no Liquid Glass, and a layout that leans on it can look wrong while every check passes.
 - A release is published only by **macOS 15 release** (by hand) or **macOS 15 sync** (on its schedule). Installed
