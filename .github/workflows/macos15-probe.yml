@@ -12,12 +12,17 @@ on:
         type: choice
         options: [macos-26-intel, macos-26, xcode-27]
         default: macos-26-intel
+      arch:
+        description: Chip to build for (the release also builds an Intel copy, to launch it)
+        type: choice
+        options: [arm64, x86_64]
+        default: arm64
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos15-probe-${{ github.ref }}-${{ inputs.runner }}
+  group: macos15-probe-${{ github.ref }}-${{ inputs.runner }}-${{ inputs.arch }}
   cancel-in-progress: true
 
 jobs:
@@ -59,9 +64,11 @@ jobs:
         run: python3 scripts/resolve-packages.py
 
       - name: Build every module with availability checking off
+        env:
+          ARCH: ${{ inputs.arch }}
         run: |
           set -o pipefail
-          scripts/swift-macos.sh build -v --arch arm64 --build-system native --disable-automatic-resolution \
+          scripts/swift-macos.sh build -v --arch "$ARCH" --build-system native --disable-automatic-resolution \
             -Xswiftc -Xfrontend -Xswiftc -disable-availability-checking > "$RUNNER_TEMP/build.log" 2>&1 || {
               grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u | head -200
               tail -60 "$RUNNER_TEMP/build.log"
@@ -78,7 +85,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: availability-report-${{ inputs.runner }}-${{ github.run_attempt }}
+          name: availability-report-${{ inputs.runner }}-${{ inputs.arch }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/availability.txt
             ${{ runner.temp }}/build.log

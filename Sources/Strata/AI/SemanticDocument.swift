@@ -110,8 +110,8 @@ nonisolated struct StoredDocument: Encodable, Sendable {
             guard marks.allSatisfy({ $0.offset <= textLength && $0.page > 0 }),
                   zip(marks, marks.dropFirst()).allSatisfy({ $0.offset <= $1.offset }) else { return nil }
             let words = word.halves(), sentences = sentence.halves()
-            guard words?.allSatisfy({ Float16(bitPattern: $0).isFinite }) != false,
-                  sentences?.allSatisfy({ Float16(bitPattern: $0).isFinite }) != false else { return nil }
+            guard words?.allSatisfy(Half.isFinite) != false,
+                  sentences?.allSatisfy(Half.isFinite) != false else { return nil }
             return .init(text: text, start: start, pages: marks, terms: hashes, counts: [UInt8](counts),
                          length: length, word: words, sentence: sentences)
         }
