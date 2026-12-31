@@ -348,6 +348,8 @@ jobs:
           codesign --verify --deep --strict "$app"
           "$app/Contents/Helpers/stratafiles" --help | grep -F 'usage: stratafiles '
           sdef "$app" | xmllint --noout --dtdvalid /System/Library/DTDs/sdef.dtd -
+          # Every executable in the bundle, including the helpers a launch doesn't start.
+          python3 macos15/check-imports.py "$app"
           # An artifact doesn't keep a file's permissions.
           chmod +x "$RUNNER_TEMP/check/StrataResourceCheck"
           python3 scripts/check-app-resources.py "$app" "$RUNNER_TEMP/check/StrataResourceCheck" "$RUNNER_TEMP/check/sample.md"
