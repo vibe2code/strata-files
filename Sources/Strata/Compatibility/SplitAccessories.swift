@@ -5,14 +5,14 @@ import AppKit
 ///
 /// macOS 26 attaches them natively (`NSSplitViewItemAccessoryViewController`). macOS 15 has no such accessories:
 /// there each bar lies over its item's edge, and the item's safe area makes room for it, as a native attachment does.
-/// The bars themselves are plain view controllers, so one class serves both.
+/// The bars themselves are plain view controllers (`SplitAccessoryBar`), so one class serves both.
 final class SplitAccessories {
     private var bars: [EdgeBar] = []
     private var topBar: EdgeBar?
-    private weak var top: NSViewController?
+    private weak var top: SplitAccessoryBar?
     private var viewsAreLoaded = false
 
-    func attach(_ bar: NSViewController, below item: NSSplitViewItem) {
+    func attach(_ bar: SplitAccessoryBar, below item: NSSplitViewItem) {
         if #available(macOS 26.0, *) {
             item.addBottomAlignedAccessoryViewController(NativeSplitAccessory.holding(bar))
         } else {
@@ -22,8 +22,9 @@ final class SplitAccessories {
         }
     }
 
-    func show(_ bar: NSViewController?, above item: NSSplitViewItem) {
+    func show(_ bar: SplitAccessoryBar?, above item: NSSplitViewItem) {
         guard top !== bar else { return }
+        top?.attachment = nil
         top = bar
         if #available(macOS 26.0, *) {
             item.topAlignedAccessoryViewControllers = bar.map { [NativeSplitAccessory.holding($0)] } ?? []
@@ -43,21 +44,36 @@ final class SplitAccessories {
     }
 }
 
+/// A bar that `SplitAccessories` attaches to a split view item, with what the app's bars use of the native accessory.
+class SplitAccessoryBar: NSViewController {
+    /// A hidden bar gives its space back to the item, as the native accessory's `isHidden` does.
+    var isHidden = false {
+        didSet {
+            guard isHidden != oldValue else { return }
+            if let attachment { attachment(isHidden) } else if isViewLoaded { view.isHidden = isHidden }
+        }
+    }
+
+    /// Hides the bar where it is attached; nil while it isn't attached to an item, as in a pane's header.
+    fileprivate var attachment: ((Bool) -> Void)?
+}
+
 /// macOS 26: the native accessory, showing a bar's own view so AppKit pads and tints it as it would the bar itself.
 @available(macOS 26.0, *)
 private final class NativeSplitAccessory: NSSplitViewItemAccessoryViewController {
-    private static let holders = NSMapTable<NSViewController, NativeSplitAccessory>.weakToWeakObjects()
-    private let bar: NSViewController
+    private static let holders = NSMapTable<SplitAccessoryBar, NativeSplitAccessory>.weakToWeakObjects()
+    private let bar: SplitAccessoryBar
 
     /// One accessory per bar, for as long as something shows it: a bar shown again gets the same one back.
-    static func holding(_ bar: NSViewController) -> NativeSplitAccessory {
-        if let holder = holders.object(forKey: bar) { return holder }
-        let holder = NativeSplitAccessory(bar)
+    static func holding(_ bar: SplitAccessoryBar) -> NativeSplitAccessory {
+        let holder = holders.object(forKey: bar) ?? NativeSplitAccessory(bar)
         holders.setObject(holder, forKey: bar)
+        holder.isHidden = bar.isHidden
+        bar.attachment = { [weak holder] hidden in holder?.isHidden = hidden }
         return holder
     }
 
-    private init(_ bar: NSViewController) {
+    private init(_ bar: SplitAccessoryBar) {
         self.bar = bar
         super.init(nibName: nil, bundle: nil)
     }
@@ -74,14 +90,15 @@ private final class NativeSplitAccessory: NSSplitViewItemAccessoryViewController
 private final class EdgeBar {
     enum Edge { case top, bottom }
 
-    private let bar: NSViewController
+    private let bar: SplitAccessoryBar
     private let edge: Edge
     private weak var owner: NSViewController?
     /// The bar's own parent, as AppKit's accessory container is on macOS 26: a themed bar colors its parent's bounds.
     private let holder = NSView()
     private var isInstalled = false
+    private var height: CGFloat = 0
 
-    init(_ bar: NSViewController, at edge: Edge, of owner: NSViewController) {
+    init(_ bar: SplitAccessoryBar, at edge: Edge, of owner: NSViewController) {
         self.bar = bar
         self.edge = edge
         self.owner = owner
@@ -97,7 +114,8 @@ private final class EdgeBar {
         holder.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(content)
         parent.addSubview(holder)
-        let height = content.fittingSize.height
+        content.isHidden = false
+        height = content.fittingSize.height
         var constraints = [
             content.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
@@ -109,24 +127,31 @@ private final class EdgeBar {
         switch edge {
         case .bottom:
             constraints.append(holder.bottomAnchor.constraint(equalTo: parent.bottomAnchor))
-            parent.additionalSafeAreaInsets.bottom = height
         case .top:
             // Under the toolbar: the safe area starts where the bar ends.
-            parent.additionalSafeAreaInsets.top = height
             constraints.append(holder.bottomAnchor.constraint(equalTo: parent.safeAreaLayoutGuide.topAnchor))
         }
         NSLayoutConstraint.activate(constraints)
+        show(!bar.isHidden)
+        bar.attachment = { [weak self] hidden in self?.show(!hidden) }
+    }
+
+    /// A hidden bar gives its space back.
+    private func show(_ shown: Bool) {
+        guard isInstalled, let owner else { return }
+        holder.isHidden = !shown
+        switch edge {
+        case .bottom: owner.view.additionalSafeAreaInsets.bottom = shown ? height : 0
+        case .top: owner.view.additionalSafeAreaInsets.top = shown ? height : 0
+        }
     }
 
     func remove() {
         guard isInstalled else { return }
+        show(false)
         isInstalled = false
+        bar.attachment = nil
         holder.removeFromSuperview()
         bar.view.removeFromSuperview()
-        guard let owner else { return }
-        switch edge {
-        case .bottom: owner.view.additionalSafeAreaInsets.bottom = 0
-        case .top: owner.view.additionalSafeAreaInsets.top = 0
-        }
     }
 }
