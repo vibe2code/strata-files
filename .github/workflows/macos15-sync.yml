@@ -9,8 +9,9 @@ run-name: Sync with upstream ${{ inputs.tag || '(latest release)' }}
 #
 # When the merge conflicts, or the code no longer builds or launches on macOS 15 (upstream started using something
 # macOS 15 lacks), nothing is published and an issue says what to fix. A commit whose build failed is tried three
-# times; after that it waits for a new commit or a run by hand. A run that found no free Mac at GitHub isn't counted
-# and opens no issue: the next sync simply tries again.
+# times; after that it waits for a new commit or a run by hand. A run that found no free Mac to build on isn't counted
+# and opens no issue: the next sync simply tries again. No free Mac to launch the build on doesn't stop a release (see
+# the top of macos15-release.yml).
 #
 #   Actions tab -> macOS 15 sync -> Run workflow     checks now; a tag picks a release other than the latest
 #
@@ -141,6 +142,7 @@ jobs:
     needs: sync
     if: needs.sync.outputs.release == 'true'
     permissions:
+      actions: read
       contents: write
     uses: ./.github/workflows/macos15-release.yml
     with:
@@ -155,6 +157,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      contents: read
       issues: write
     steps:
       - name: Open, update or close the issue
@@ -163,16 +166,17 @@ jobs:
           TAG: ${{ needs.sync.outputs.tag }}
           SHA: ${{ needs.sync.outputs.sha }}
           CONFLICTS: ${{ needs.sync.outputs.conflicts }}
-          RELEASED: ${{ needs.release.result == 'success' }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag }}
           BRANCH: ${{ github.ref_name }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty')"
-          if [ "$RELEASED" = true ]; then
+          # Ask GitHub, not the release job's result: a launch job dropped for want of a Mac can color the whole call.
+          release="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+          if [ -n "$SHA" ] && [ -n "$release" ] && [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$release" --jq .sha)" = "$SHA" ]; then
+            echo "Released as $release."
             if [ -n "$issue" ]; then
-              gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Released as $RELEASE_TAG. Run: $RUN"
+              gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Released as $release. Run: $RUN"
             fi
             exit 0
           fi

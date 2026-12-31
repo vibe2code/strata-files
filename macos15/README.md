@@ -37,12 +37,21 @@ A release is `v<upstream version>-macos15.<build>`, where the build number is th
 Sparkle compares build numbers, so a fix made here reaches installed copies even when upstream's version is the same.
 
 The app is built for Apple silicon only. The runner that compiles it is an Intel one, because GitHub is often short
-of Apple silicon Macs and drops a job that has waited a quarter of an hour for one. The launch on macOS 15 starts
-the app itself, so that job does need an Apple silicon runner: it opens every view and checks that macOS 15 has each
-framework and symbol the app's executables require. The `MACOS15_BUILD_RUNNER` variable (or the release workflow's
-`runner` choice) moves the build to `macos-26` or `xcode-27`.
+of Apple silicon Macs and drops a job that has waited a quarter of an hour for one. The `MACOS15_BUILD_RUNNER`
+variable (or the release workflow's `runner` choice) moves the build to `macos-26` or `xcode-27`.
 
-A sync that finds no free Mac at GitHub fails and is tried again by the next one. A commit pushed here by hand
+Two checks stand between a build and a release:
+
+1. The build job looks up each framework and symbol the app's executables require in the macOS 15.4 SDK. Anything
+   missing would keep the app from opening, so it stops the release. This needs no Mac with macOS 15.
+2. The launch job starts the app on macOS 15 and opens every view. It needs an Apple silicon runner. A launch that
+   fails stops the release. When GitHub has no Mac for it, the release goes out on the first check alone and its notes
+   say so: otherwise a shortage at GitHub would hold updates back for as long as it lasts.
+
+If such a release misbehaves, install the one before it from the releases page by hand, and turn off automatic
+updates in the app's settings until there is a newer one.
+
+A sync that finds no free Mac to build on fails and is tried again by the next one. A commit pushed here by hand
 needs no run of its own either: any commit that changes what a release is made of is released by the next sync.
 
 ### When a sync fails
