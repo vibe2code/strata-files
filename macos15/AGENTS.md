@@ -47,6 +47,10 @@ The deployment target is macOS 15.4 and the SDK is macOS 26, so the compiler nam
   none, the release goes out on the check against the macOS 15.4 SDK alone (`macos15/check-imports.py --sdk`).
 - The artifact of **macOS 15 launch** holds a picture of the app's window on macOS 15. Look at it after a change to
   anything visible: macOS 15 has no Liquid Glass, and a layout that leans on it can look wrong while every check passes.
+- Before running a build on someone's Mac, check whether Strata Files is installed or running there (`pgrep`, `mdfind`):
+  a test copy shares its bundle ID, so it reads and writes the same preferences. `CFFIXED_USER_HOME` gives it files of
+  its own, but not preferences. With the owner's consent, quit their copy, `defaults export dev.strata.app` first and
+  `defaults import` it after. Never delete that domain otherwise.
 - A release is published only by **macOS 15 release** (by hand) or **macOS 15 sync** (on its schedule). Installed
   copies update to it. After a change of the fork's own, see the build launch on macOS 15 before publishing it: in
   **macOS 15 launch**, or on a Mac with macOS 15 if GitHub has none.
