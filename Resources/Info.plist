@@ -144,9 +144,9 @@
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>Strata Files shows the files on network volumes.</string>
 	<key>SUFeedURL</key>
-	<string>https://github.com/cristipufu/strata-files/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/vibe2code/strata-files/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>vFHZvPv37uOxCFjKgYKFskqqJEAeKj5Gk7RiSMP5EPY=</string>
+	<string>92pVPkZKgfIEBTEHwTQo969GRpc7qHzo3xYw/ySV1sM=</string>
 	<key>SURequireSignedFeed</key>
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>

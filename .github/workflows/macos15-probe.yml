@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [macos15-backport]
-    paths: [".github/workflows/macos15-probe.yml", "macos15/availability-report.py"]
+    paths: [".github/workflows/macos15-probe.yml", "macos15/availability-report.py", "Sources/**", "Package.swift"]
 
 permissions:
   contents: read
