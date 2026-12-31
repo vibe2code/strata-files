@@ -4,8 +4,9 @@ This fork builds [Strata Files](https://github.com/cristipufu/strata-files) for 
 silicon. Upstream needs macOS 26. Everything here runs on GitHub Actions: no server, no Mac left on.
 
 - **Install**: download `Strata.dmg` from the [latest release](../../../releases/latest) and follow the notes there.
-- **Updates**: installed copies update themselves from this repository's releases (Strata Files ▸ Check for
-  Updates…, or automatically once a day).
+- **Updates**: installed copies update themselves from this repository's releases. On its second launch the app asks
+  whether to check once a day; Settings ▸ General changes the answer and can install updates without asking. Strata
+  Files ▸ Check for Updates… checks at once.
 
 ## Branches
 
