@@ -153,7 +153,7 @@ let indexSources = [
 
 let package = Package(
     name: "Strata",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS("15.4")],
     dependencies: [
         // Both binary packages pin their framework archives by checksum.
         .package(url: "https://github.com/sqlcipher/SQLCipher.swift", exact: "4.21.0"),
