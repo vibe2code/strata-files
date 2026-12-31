@@ -2,11 +2,13 @@ name: macOS 15 release
 run-name: ${{ inputs.publish == false && 'Build' || 'Release' }} for macOS 15 from ${{ inputs.ref || github.ref_name }}
 
 # Builds Strata Files.app for macOS 15.4 and later on a macOS 26 runner (the code needs the macOS 26 SDK), launches
-# that same build on a fresh macOS 15 runner, and publishes it as a GitHub Release with the appcast installed copies
-# read (SUFeedURL in Resources/Info.plist points at this repository's latest release).
+# the same code on a fresh macOS 15 runner, and publishes the app as a GitHub Release with the appcast installed
+# copies read (SUFeedURL in Resources/Info.plist points at this repository's latest release).
 #
-# The app is for Apple silicon. It is built on an Intel runner all the same, for Apple silicon: GitHub is often short
-# of Apple silicon Macs, and this way only the short launch job waits for one.
+# The app is for Apple silicon, and no step here needs an Apple silicon runner: GitHub is often short of those, and a
+# job can wait a quarter of an hour for one and then be dropped. So an Intel runner builds the app for Apple silicon,
+# and a second copy for Intel that exists only to be launched on the Intel runner with macOS 15. What that launch
+# checks (every framework and call the app needs exists on macOS 15, every view opens) doesn't depend on the chip.
 #
 #   Actions tab -> macOS 15 release -> Run workflow     builds and publishes the default branch
 #   "macOS 15 sync" calls this after it merges a new upstream release.
@@ -35,7 +37,7 @@ on:
         type: boolean
         default: true
       runner:
-        description: Runner to build on (the app is launched on macos-15 either way)
+        description: Runner that builds the app
         type: choice
         options: [default, macos-26-intel, macos-26, xcode-27]
         default: default
@@ -55,8 +57,9 @@ on:
 permissions:
   contents: read
 
+# One release at a time. A build that publishes nothing waits for no one.
 concurrency:
-  group: macos15-release
+  group: ${{ inputs.publish == false && format('macos15-build-{0}', github.run_id) || 'macos15-release' }}
   cancel-in-progress: false
 
 env:
@@ -66,6 +69,7 @@ env:
 
 jobs:
   build:
+    name: Build for Apple silicon
     runs-on: ${{ (inputs.runner != 'default' && inputs.runner) || vars.MACOS15_BUILD_RUNNER || 'macos-26-intel' }}
     timeout-minutes: 180
     env:
@@ -148,16 +152,12 @@ jobs:
             echo "::warning::MACOS15_CERT_P12 is not set: this build is signed ad-hoc, and macOS will ask for its privacy grants again."
           fi
           if [ "$(uname -m)" != arm64 ]; then
-            # scripts/build.sh runs a probe it has just built, which an Intel Mac can't: the launch job runs it.
-            printf '%s\n' '#!/usr/bin/env python3' 'print("The launch job checks the packaged resources.")' > scripts/check-app-resources.py
+            # scripts/build.sh runs a probe it has just built, which an Intel Mac can't: the Intel copy's build runs it.
+            printf '%s\n' '#!/usr/bin/env python3' 'print("The Intel copy checks the packaged resources.")' > scripts/check-app-resources.py
           fi
           # A self-signed certificate has no Team ID, which the hardened runtime needs to load the app's frameworks.
           STRATA_SIGNING_IDENTITY="${SIGN_IDENTITY:-}" STRATA_KEYCHAIN="${SIGN_KEYCHAIN:-}" STRATA_HARDENED_RUNTIME=0 \
             scripts/build.sh release
-          # The probe that loads the packaged resources, for the launch job to run on macOS 15.
-          mkdir -p probe
-          cp "$(scripts/swift-macos.sh build -c release --arch arm64 --show-bin-path)/StrataResourceCheck" probe/
-          cp Tests/PreviewDocuments/07-Issue36-Mermaid.md probe/sample.md
 
       - name: Check the app
         run: |
@@ -263,22 +263,61 @@ jobs:
           # A disk image and a zip are already compressed.
           compression-level: 0
 
-      - name: Upload the resource probe
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.version.outputs.artifact }}-probe
-          path: probe/
-          retention-days: 3
-          if-no-files-found: error
-
       - name: Remove the temporary keychain
         if: always() && env.SIGN_KEYCHAIN != ''
         run: security delete-keychain "$SIGN_KEYCHAIN" || true
 
-  # The build above ran on macOS 26. This is the system the fork exists for.
+  # The same commit built for Intel, only to be launched: see the top of this file.
+  check-build:
+    name: Build the copy to launch
+    runs-on: macos-26-intel
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+
+      - name: Select the newest Xcode
+        run: macos15/select-xcode.sh
+
+      - name: Resolve locked packages
+        run: python3 scripts/resolve-packages.py
+
+      - name: Build Strata Files.app for Intel
+        run: |
+          set -euo pipefail
+          upstream="$(tr -d '[:space:]' < macos15/UPSTREAM_VERSION)"
+          export STRATA_VERSION="${upstream#v}" STRATA_BUILD_NUMBER="$(git rev-list --count HEAD)"
+          # scripts/build.sh builds for Apple silicon only. This copy of it differs in the architecture and nothing else.
+          sed 's/-arch arm64/-arch x86_64/g' scripts/build.sh > scripts/build-x86_64.sh
+          grep -q -- '--arch x86_64' scripts/build-x86_64.sh || { echo "::error::scripts/build.sh no longer names its architecture as --arch arm64"; exit 1; }
+          chmod +x scripts/build-x86_64.sh
+          STRATA_SIGNING_IDENTITY=- STRATA_HARDENED_RUNTIME=0 scripts/build-x86_64.sh release
+          app="build/Strata Files.app"
+          [ "$(lipo -archs "$app/Contents/MacOS/Strata Files")" = x86_64 ] || { echo "::error::the copy to launch is not an Intel build"; exit 1; }
+          mkdir -p check
+          ditto -c -k --keepParent "$app" check/Strata.zip
+          # The probe that loads the packaged resources: the launch job runs it again, on macOS 15.
+          cp "$(scripts/swift-macos.sh build -c release --arch x86_64 --show-bin-path)/StrataResourceCheck" check/
+          cp Tests/PreviewDocuments/07-Issue36-Mermaid.md check/sample.md
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launch-copy-${{ github.run_attempt }}
+          path: check/
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+
+  # The builds above ran on macOS 26. This is the system the fork exists for.
   launch:
-    needs: build
-    runs-on: macos-15
+    name: Launch on macOS 15
+    needs: [build, check-build]
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - name: Checkout the launch check for this build
@@ -293,31 +332,25 @@ jobs:
       - name: Select the newest Xcode
         run: macos15/select-xcode.sh
 
-      - name: Download the build
+      - name: Download the copy to launch
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.build.outputs.artifact }}
-          path: ${{ runner.temp }}/download
-
-      - name: Download the resource probe
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.build.outputs.artifact }}-probe
-          path: ${{ runner.temp }}/probe
+          name: launch-copy-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/check
 
       - name: Verify the bundle and launch the app on macOS 15
         run: |
           set -euo pipefail
           sw_vers
           [ "$(sw_vers -productVersion | cut -d. -f1)" = 15 ] || { echo "::error::this runner is not macOS 15"; exit 1; }
-          ditto -x -k "$RUNNER_TEMP/download/Strata.zip" "$RUNNER_TEMP/unpacked"
+          ditto -x -k "$RUNNER_TEMP/check/Strata.zip" "$RUNNER_TEMP/unpacked"
           app="$RUNNER_TEMP/unpacked/Strata Files.app"
           codesign --verify --deep --strict "$app"
           "$app/Contents/Helpers/stratafiles" --help | grep -F 'usage: stratafiles '
           sdef "$app" | xmllint --noout --dtdvalid /System/Library/DTDs/sdef.dtd -
           # An artifact doesn't keep a file's permissions.
-          chmod +x "$RUNNER_TEMP/probe/StrataResourceCheck"
-          python3 scripts/check-app-resources.py "$app" "$RUNNER_TEMP/probe/StrataResourceCheck" "$RUNNER_TEMP/probe/sample.md"
+          chmod +x "$RUNNER_TEMP/check/StrataResourceCheck"
+          python3 scripts/check-app-resources.py "$app" "$RUNNER_TEMP/check/StrataResourceCheck" "$RUNNER_TEMP/check/sample.md"
           python3 scripts/run-test-check.py --packaged-app --output-directory "$RUNNER_TEMP/strata-test-diagnostics/launch" -- swift scripts/check-launch.swift "$app"
 
       - name: Picture the window
