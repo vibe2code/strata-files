@@ -34,6 +34,7 @@ extension BrowserViewController {
                 delegate?.browser(self, navigateTo: folder)
             }
         }
+        ArchiveEdits.shared.opened(files.map(\.url), copies: services.copies)
         fetches.afterFetching(files.map(\.url), whileCurrent: canPresent) { [weak self] in
             guard let self else { return }
             // Only an archive opened on its own is browsed as a folder.
@@ -47,6 +48,7 @@ extension BrowserViewController {
 
     func open(_ urls: [URL], withApplicationAt app: URL,
               opener: @escaping FileApplications.Opener = FileApplications.openReportingFailure) {
+        ArchiveEdits.shared.opened(urls, copies: services.copies)
         guard !urls.isEmpty else { return }
         let canPresent = currentPresentation()
         fetches.afterFetching(urls, whileCurrent: canPresent) { [weak self] in
@@ -64,6 +66,7 @@ extension BrowserViewController {
         let urls = selectedURLs
         // A server has no Trash: deleting there asks first.
         if !urls.isEmpty, serverKind != nil { return serverCommands.delete(urls) }
+        if isInEditableArchive { return deleteFromArchive(urls) }
         guard !urls.isEmpty, !isInsideArchive else { return }
         // In the Trash, ⌘⌫ puts things back (Finder does the same). Trashing what's already in a Trash again would lose
         // where it came from.
@@ -86,6 +89,7 @@ extension BrowserViewController {
 
     @objc func newFolder(_ sender: Any?) {
         if let directory = targetDirectory, services.remote.copies.server(containing: directory) != nil, !isShowingResults { return serverCommands.newFolder(in: directory) }
+        if isInEditableArchive { return makeInArchive(folder: true) }
         guard let directory = targetDirectory, !isShowingTrash, !isInsideArchive else { return }
         localCommands.newFolder(in: directory)
     }
@@ -121,6 +125,7 @@ extension BrowserViewController {
     /// File ▸ New File: an empty "untitled.txt" (the extension is in Settings ▸ General), selected and being renamed.
     @objc func newFile(_ sender: Any?) {
         if let directory = targetDirectory, services.remote.copies.server(containing: directory) != nil, !isShowingResults { return serverCommands.newFile(in: directory) }
+        if isInEditableArchive { return makeInArchive(folder: false) }
         guard let directory = targetDirectory, !isShowingTrash, !isInsideArchive else { return }
         localCommands.newFile(in: directory)
     }
@@ -249,12 +254,12 @@ extension BrowserViewController {
     }
 
     @objc func paste(_ sender: Any?) {
-        guard !isInsideArchive || isOnServer, let directory = targetDirectory else { return }
+        guard !isInsideArchive || isOnServer || isInEditableArchive, let directory = targetDirectory else { return }
         clipboardCommands.paste(into: directory, forceMove: false)
     }
 
     @objc func pasteAndMove(_ sender: Any?) {
-        guard !isInsideArchive || isOnServer, let directory = targetDirectory else { return }
+        guard !isInsideArchive || isOnServer || isInEditableArchive, let directory = targetDirectory else { return }
         clipboardCommands.paste(into: directory, forceMove: true)
     }
 
@@ -328,6 +333,7 @@ extension BrowserViewController {
         let target = selectedURLs.first?.deletingLastPathComponent() ?? directory
         guard let target else { return }
         // Finder, not the default file viewer (which may be Strata itself); the system keeps it at this path.
+        FinderReplacement.shared.letFinderShow()
         let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app", isDirectory: true)
         NSWorkspace.shared.open([target], withApplicationAt: finder, configuration: NSWorkspace.OpenConfiguration())
     }
@@ -572,6 +578,7 @@ extension BrowserViewController {
     /// Copies and moves go through the transfer queue: progress, pause, conflicts asked up front, undo.
     func transfer(_ urls: [URL], into target: URL, move: Bool) {
         if services.remote.copies.contains(target) { return serverCommands.copy(urls, into: target, move: move) }
+        if ArchiveUpdate.editable(target, copies: services.copies) != nil { return addToArchive(urls, into: target, move: move) }
         localCommands.transfer(urls, into: target, move: move)
     }
 
@@ -602,6 +609,7 @@ extension BrowserViewController {
             guard let self, navigationRevision == revision, name != url.lastPathComponent else { return }
             guard FileIdentity.read(url.path) == identity else { return }
             if services.remote.copies.contains(url) { return serverCommands.rename(url, to: name) }
+            if ArchiveUpdate.editable(url, copies: services.copies) != nil { return renameInArchive(url, to: name) }
             let files = services.files
             let undo = undoManager
             performAsync { [weak self] in
@@ -616,7 +624,7 @@ extension BrowserViewController {
     func beginRename(_ url: URL, commit: ((String) -> Void)? = nil) {
         // An archive opened as a folder isn't changed (a server's files are, through the server).
         let remoteCopies = services.remote.copies
-        guard !isReadOnlyCopy(url) || (remoteCopies.contains(url) && RemoteCopies.remotePath(of: url, top: remoteCopies.server(containing: url)?.top ?? url) != "/") else { return }
+        guard !isReadOnlyCopy(url) || ArchiveUpdate.editable(url, copies: services.copies) != nil || (remoteCopies.contains(url) && RemoteCopies.remotePath(of: url, top: remoteCopies.server(containing: url)?.top ?? url) != "/") else { return }
         if let activeView {
             activeView.beginRename(rowURL(url), commit: commit)
             return

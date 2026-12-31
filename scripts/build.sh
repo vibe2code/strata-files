@@ -81,6 +81,7 @@ python3 scripts/build-icon.py "$app/Contents/Resources" "$app/Contents/Info.plis
 # the bundle lists the languages it has. Adding a language file is all it takes.
 if [[ -f Localization/en.json ]]; then
   codes=$(python3 scripts/localize.py build "$app/Contents/Resources")
+  python3 macos15/localize.py "$app/Contents/Resources"
   plist="$app/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Delete :CFBundleLocalizations" "$plist" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations array" "$plist"

@@ -29,6 +29,7 @@ struct BrowserContextMenu {
         var folderIsStack: Bool
         var folderIsEngine: Bool
         var folderIsArchiveCopy: Bool
+        var folderIsEditableArchive = false
         var selectionIsStacks: Bool
         var hasStackProjects: Bool
         /// For each standard tag, whether every selected item has it (empty for a huge selection), read only when the
@@ -140,6 +141,12 @@ struct BrowserContextMenu {
         }
         // Inside an archive opened as a folder nothing is added; Finder is shown the archive itself.
         if facts.isInsideArchive {
+            if facts.folderIsEditableArchive {
+                add(.newFolder, to: menu)
+                add(.newFile, to: menu)
+                if facts.clipboardHasFiles { add(.paste, to: menu) }
+                menu.addItem(.separator())
+            }
             if facts.folderIsStack {
                 addStackOpenItems(to: menu)
             } else if !facts.folderIsEngine {
@@ -218,6 +225,12 @@ struct BrowserContextMenu {
     }
 
     private func addArchiveSelectionItems(to menu: NSMenu) {
+        if facts.folderIsEditableArchive {
+            if facts.selection.count == 1 { add(.renameSelection, title: facts.renameTitle, to: menu) }
+            addTitled(String(localized: "Delete…", comment: "Menu command: delete for good (on a server, which has no Trash)"),
+                      #selector(BrowserViewController.moveToTrash(_:)), "trash", to: menu)
+            menu.addItem(.separator())
+        }
         add(.copy, to: menu)
         if facts.folderIsArchiveCopy { add(.copyPath, to: menu) }
         if !facts.isInContainerCopy { add(.addToShelf, to: menu) }

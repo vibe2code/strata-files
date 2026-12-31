@@ -108,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             CopyProviders.live.removeClipboardStaging()
         }
         DockSearch.shared.apply(enabled: browserServices.preferences.dockSearch)
+        FinderReplacement.shared.apply()
         Task { [weak self] in await self?.openFirstWindows() }
     }
 
@@ -309,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         lifecycle.notice("AppKit requested shutdown.")
+        FinderReplacement.shared.applicationWillTerminate()
         recoveryMaintenance.stop()
         // Let the content index checkpoint finished documents while other shutdown work runs.
         browserServices.cancelContentIndexing()

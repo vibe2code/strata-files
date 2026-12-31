@@ -124,6 +124,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Strata Files closes a Finder window and opens its folder here, if you turn that on in Settings.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Strata Files shows the files on your Desktop.</string>
 	<key>NSDocumentsFolderUsageDescription</key>

@@ -36,7 +36,8 @@ package nonisolated enum ArchiveCache {
         let key = "\(real.lexicallyStandardized.path)|\(info.st_dev)|\(info.st_ino)|\(info.st_size)|"
             + "\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)|\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
         let hash = SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-        return root.appending(path: hash, directoryHint: .isDirectory).appending(path: copyName, directoryHint: .isDirectory)
+        let folder = root.appending(path: hash, directoryHint: .isDirectory).appending(path: copyName, directoryHint: .isDirectory)
+        return updated.withLock { $0.copies[folder.path] } ?? folder
     }
 
     /// Where `archive`'s copy lives and whether it's finished (marked just used then), in one go: for asking away from
@@ -67,6 +68,7 @@ package nonisolated enum ArchiveCache {
         let source = archive.resolvingSymlinksInPath().lexicallyStandardized
         try Data(source.path.utf8).write(to: sourceFile(folder))
         sources.withLock { $0[folder.path] = source }
+        noteContents(of: folder, from: source)
         for other in copies() where other.top.lexicallyStandardized != folder.lexicallyStandardized && other.source == source {
             setAside(other.entry)
         }
@@ -187,6 +189,46 @@ package nonisolated enum ArchiveCache {
         forget(entry)
         DispatchQueue.global(qos: .utility).async { remove(aside) }
         return aside
+    }
+
+    // MARK: - Changed from Strata (see `ArchiveUpdate`)
+
+    /// Copies changed together with their archive stay where they are: `copies` maps the place a copy of the archive as
+    /// it is now would have to the one it has. `contents` is what each archive was when its copy last matched it.
+    private static let updated = Mutex<(copies: [String: URL], contents: [String: [Int64]])>(([:], [:]))
+
+    /// The archive's file, size and modification time: tagging or moving it leaves its contents alone.
+    private static func contents(of archive: URL) -> [Int64]? {
+        var info = stat()
+        guard stat(archive.path, &info) == 0 else { return nil }
+        return [Int64(info.st_dev), Int64(bitPattern: info.st_ino), info.st_size,
+                Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec)]
+    }
+
+    private static func noteContents(of folder: URL, from archive: URL) {
+        let now = contents(of: archive)
+        updated.withLock { $0.contents[folder.path] = now }
+    }
+
+    /// Whether the copy at `top` still holds what's in `archive`.
+    static func isCurrent(_ top: URL, for archive: URL) -> Bool {
+        let place = folder(for: archive)?.path
+        guard let known = updated.withLock({ $0.contents[top.path] }) else { return place == top.path }
+        return known == contents(of: archive)
+    }
+
+    /// While a change is under way the copy matches no archive: one left by a crash is unpacked again.
+    static func beginUpdate(of top: URL) {
+        try? FileManager.default.removeItem(at: sourceFile(top))
+    }
+
+    /// The copy matches `archive` again, changed or not.
+    static func finishUpdate(of top: URL, from archive: URL) {
+        if let place = folder(for: archive), place.path != top.path {
+            updated.withLock { $0.copies[place.path] = top }
+        }
+        noteContents(of: top, from: archive)
+        try? Data(archive.path.utf8).write(to: sourceFile(top))
     }
 
     // MARK: - Private

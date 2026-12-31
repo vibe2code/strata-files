@@ -17,6 +17,7 @@ struct FolderNotice: Equatable {
     var shortText: String? {
         switch action {
         case .disconnect(let server): Self.protocolName(for: server)
+        case .extract(let archive) where ArchiveUpdate.canWrite(archive): nil
         case .reload, .extract: String(localized: "Read Only")
         case .show, .tryAgain: nil
         }
@@ -56,6 +57,11 @@ struct FolderNotice: Equatable {
                                              comment: "Notice over a server's files; placeholders: the server's name, then SFTP or “bucket”"),
                                 button: String(localized: "Disconnect", comment: "Button: end the connection to the server"),
                                 action: .disconnect(server))
+        }
+        if let (archive, _) = ArchiveUpdate.editable(url) {
+            return FolderNotice(symbol: "archivebox",
+                                text: forkText("Inside “\(archive.lastPathComponent)”. What you add, rename or delete here is saved in the archive."),
+                                button: String(localized: "Extract All"), action: .extract(archive))
         }
         if let (archive, _) = ArchiveCache.archive(containing: url) {
             return FolderNotice(symbol: "archivebox",

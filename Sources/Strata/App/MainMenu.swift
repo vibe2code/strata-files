@@ -118,6 +118,7 @@ enum MainMenu {
             .separator(),
             StrataCommand.toggleSidebar.menuItem(),
             StrataCommand.toggleFolderTree.menuItem(),
+            NSMenuItem(title: forkText("Edit Sidebar…"), action: #selector(BrowserWindowController.editSidebar(_:)), keyEquivalent: ""),
             StrataCommand.toggleInspector.menuItem(),
             .separator(),
             StrataCommand.showCommandPalette.menuItem(),

@@ -11,7 +11,10 @@ extension SidebarViewController: NSMenuDelegate {
 
     func updateMenu(_ menu: NSMenu, for row: Any?) {
         menu.removeAllItems()
-        defer { addHiddenItems(to: menu) }
+        defer {
+            addHiddenItems(to: menu)
+            addEditSidebarItem(to: menu)
+        }
         if let section = row as? SidebarSection {
             addSectionActions(section, to: menu)
             return
@@ -26,6 +29,7 @@ extension SidebarViewController: NSMenuDelegate {
         }
         // Headers are unselectable. The selected child's menu also gives keyboard users access to its section.
         guard let section = outline.parent(forItem: item) as? SidebarSection else { return }
+        addCustomizationItems(item, in: section, to: menu)
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let submenu = NSMenu(title: section.title)
         addSectionActions(section, to: submenu)

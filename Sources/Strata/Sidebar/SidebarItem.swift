@@ -45,7 +45,9 @@ enum SidebarTarget: Equatable {
 final class SidebarItem {
     enum PlaceKind { case shortcut, disk, cloudFolder }
 
-    let title: String
+    var title: String
+    /// The row's own name while `title` is one you gave it (see `SidebarCustomization`).
+    var originalTitle: String?
     let target: SidebarTarget
     var symbol: String
     var isEjectable = false

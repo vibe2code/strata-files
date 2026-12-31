@@ -376,6 +376,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard !urls.isEmpty else { return }
         switch OtherPaneTransfer.route(into: target, copies: services.copies, servers: services.remote.copies) {
         case .server: return other.browser.serverCommands.copy(urls, into: target, move: move)
+        case .archive: return other.browser.addToArchive(urls, into: target, move: move)
         case .refused: return
         case .queue: break
         }

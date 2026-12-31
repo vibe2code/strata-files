@@ -20,6 +20,15 @@ silicon. Upstream needs macOS 26. Everything here runs on GitHub Actions: no ser
 - Code that uses an API macOS 15 lacks is wrapped in `if #available(macOS 26, *)` with a fallback:
   Liquid Glass panels use a material (`Sources/Strata/Compatibility`), and Apple Intelligence features report
   that this Mac doesn't support them, which hides them the way upstream hides them on an Intel Mac.
+- It adds features of its own, in `Sources/Strata/Additions` and `Sources/Strata/Transfers/ArchiveUpdate.swift`:
+  - **Archives can be changed.** Inside a ZIP, 7z or TAR (gz, bz2, xz, lzma) open as a folder, things can be pasted,
+    dropped, renamed, made and deleted. A file edited in another app is offered back to the archive. RAR stays read-only.
+  - **Edit Sidebar…** (View menu, or right-click the sidebar) renames, reorders and hides any row, changes icons and
+    makes sections of your own.
+  - **Settings ▸ General ▸ Instead of Finder** opens folders from other apps here, takes over Finder's windows, opens the
+    app at login and can keep Finder quit.
+
+  Their text is in `macos15/Localization`, apart from upstream's.
 - `Resources/Info.plist` points Sparkle at this repository's appcast (`SUFeedURL`) and at this fork's update key
   (`SUPublicEDKey`).
 - `scripts/build.sh` can sign without the hardened runtime (`STRATA_HARDENED_RUNTIME=0`), which a self-signed

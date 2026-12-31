@@ -1,4 +1,5 @@
 import StrataArchives
+import StrataSupport
 import AppKit
 
 /// Compressing or extracting, as a job in the Transfers list: progress, Stop, and a History entry (undo moves what it
@@ -9,6 +10,8 @@ package final class ArchiveJob {
         case extract(URL, into: URL)
         /// Extract into `at`, a new folder, to browse the archive like a folder. Not recorded in History.
         case browse(URL, at: URL)
+        /// Change an archive that is open as a folder.
+        case update(ArchiveUpdate)
     }
 
     package let operation: Operation
@@ -48,6 +51,7 @@ package final class ArchiveJob {
         switch operation {
         case .compress(let items, _): items
         case .extract(let archive, _), .browse(let archive, _): [archive]
+        case .update(let update): [update.archive]
         }
     }
 
@@ -57,6 +61,7 @@ package final class ArchiveJob {
         case .compress(let items, let folder): folder ?? items.first?.deletingLastPathComponent() ?? URL(filePath: "/", directoryHint: .isDirectory)
         case .extract(_, let folder): folder
         case .browse(_, let folder): folder.deletingLastPathComponent()
+        case .update(let update): update.archive.deletingLastPathComponent()
         }
     }
 
@@ -130,6 +135,10 @@ package final class ArchiveJob {
                 await register(url, made.1, actionName: "Extract", queue: queue)
             case .browse(let archive, let folder):
                 url = try await browse(archive, into: folder)
+            case .update(let update):
+                try await update.run(control: control) { [weak self] count in Task { @MainActor in self?.totalEntries = count } }
+                url = update.archive
+                FolderSizer.invalidate(url.deletingLastPathComponent())
             }
             result = url
             entriesDone = max(entriesDone, totalEntries)
@@ -235,6 +244,8 @@ extension ArchiveJob {
         case (.extract, true): String(localized: "Extracted “\(name)”", comment: "Transfers list: job title")
         case (.browse, false): String(localized: "Opening “\(name)”", comment: "Transfers list: job title (an archive opened as a folder)")
         case (.browse, true): String(localized: "Opened “\(name)”", comment: "Transfers list: job title (an archive opened as a folder)")
+        case (.update, false): forkText("Updating “\(name)”")
+        case (.update, true): forkText("Updated “\(name)”")
         }
     }
 
@@ -264,7 +275,7 @@ extension ArchiveJob {
     package var symbolName: String {
         switch operation {
         case .compress: "doc.zipper"
-        case .extract, .browse: "archivebox"
+        case .extract, .browse, .update: "archivebox"
         }
     }
 }

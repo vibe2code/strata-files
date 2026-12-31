@@ -114,6 +114,7 @@ extension BrowserViewController {
             folderIsStack: folderIsStack,
             folderIsEngine: targetDirectory.map(containerCopies.engineFolder) != nil,
             folderIsArchiveCopy: targetDirectory.map(ArchiveCache.contains) == true,
+            folderIsEditableArchive: isInEditableArchive,
             selectionIsStacks: selectionIsStacks,
             hasStackProjects: offersStacks && !stackProjectDirectories().isEmpty,
             appliedTags: { [weak self] in self?.appliedStandardTags(selected.map(\.url)) ?? [:] },

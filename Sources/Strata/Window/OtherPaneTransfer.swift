@@ -4,11 +4,13 @@ import Foundation
 /// folder, nowhere when it shows a read-only copy (an archive's, a container's) or a Trash, else through the queue.
 enum OtherPaneTransfer: Equatable {
     case server
+    case archive
     case queue
     case refused
 
     static func route(into target: URL, copies: CopyProviders, servers: RemoteCopyStore) -> OtherPaneTransfer {
         if servers.contains(target) { return .server }
+        if ArchiveUpdate.editable(target, copies: copies) != nil { return .archive }
         guard !ReadOnlyCopies.contains(target, copies: copies), !Trash.isTrash(target) else { return .refused }
         return .queue
     }

@@ -89,6 +89,7 @@ struct FileDrop {
 
     private func transfer(using disk: DragFacts) -> NSDragOperation {
         if copies.remoteCopies.contains(target) { return serverOperation() }
+        if ArchiveUpdate.editable(target, copies: copies) != nil { return copy }
         if ReadOnlyCopies.contains(target, copies: copies) { return [] }
         guard disk.allowsChanges(in: target) else { return [] }
         guard allowsMove, !urls.contains(where: { ReadOnlyCopies.contains($0, copies: copies) }) else { return copy }

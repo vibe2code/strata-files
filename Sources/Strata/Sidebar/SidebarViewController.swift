@@ -68,6 +68,9 @@ final class SidebarViewController: NSViewController {
     }
     private(set) var layout = SidebarSectionLayout([], saved: [])
     var sections: [SidebarSection] { layout.visible }
+    /// Every section and row with your changes, the hidden ones too (see `SidebarCustomization`).
+    var allSections: [SidebarSection] = []
+    var upstreamSectionTitles: [String: String] = [:]
     private var cloudFolders: [CloudFolder] = []
     private(set) var cloudRead: Task<Void, Never>?
     /// Sections being opened and closed to match what you chose, not by you.
@@ -196,10 +199,10 @@ final class SidebarViewController: NSViewController {
                                  symbol: "clock", hideKey: SidebarItem.recentsKey)
         let favorites = [recents] + Places.favorites(preferences: preferences, checks: services.places).map { SidebarItem($0) }
         let pinned = Set(favorites.compactMap(\.url?.fileViewKey))
-        displaySections([
+        displaySections(customized([
             SidebarSection(id: "favorites", title: String(localized: "Favorites", comment: "Sidebar section title"), items: favorites),
             workspacesSection(), searchesSection(), frequentSection(besides: pinned), insightsSection(),
-        ] + locationSections(besides: pinned) + [serversSection(), tagsSection()]) {
+        ] + locationSections(besides: pinned) + [serversSection(), tagsSection()])) {
             if let current { highlight(current) }
         }
     }
@@ -732,6 +735,7 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
             return .move
         }
         // Files resting on a location spring it open; reordering favorites doesn't.
+        if groupDrop(info, item: item, index: index) != nil { return .link }
         let isReorder = info.draggingPasteboard.string(forType: .sidebarFavorite) != nil
         let copies = services.copies
         let urls = isReorder ? [] : FileDrop.urls(info, copies: copies)
@@ -775,6 +779,10 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
             guard item == nil, sectionDrop?.drag == info.draggingSequenceNumber,
                   let order = sectionOrder(for: info, at: index), order == sectionDrop?.order else { return false }
             preferences.sidebarSectionOrder = order
+            return true
+        }
+        if let drop = groupDrop(info, item: item, index: index) {
+            preferences.addFolders(drop.folders, toSidebarGroup: drop.id, at: drop.at)
             return true
         }
         let copies = services.copies

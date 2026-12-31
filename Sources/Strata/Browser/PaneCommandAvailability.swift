@@ -14,6 +14,8 @@ import AppKit
     var canCreateOnServer: Bool { get }
     var serverKind: RemoteServer.Kind? { get }
     var isInsideArchive: Bool { get }
+    /// In an archive open as a folder that can be changed (see `ArchiveUpdate`).
+    var isInEditableArchive: Bool { get }
     var isInContainerCopy: Bool { get }
     var effectiveMode: BrowserViewMode { get }
     var selectedEntries: [FileEntry] { get }
@@ -67,6 +69,7 @@ enum PaneCommandAvailability {
         // the rows on screen are the previous folder's.
         if fileCommands.contains(action), pane.isEditingText || pane.isLoadingFolder { return Answer(isEnabled: false) }
         if pane.isOnServer, serverChanges.contains(action) { return onServer(action, pane) }
+        if pane.isInEditableArchive, let answer = inArchive(action, pane) { return answer }
         if changes.contains(action), pane.isInsideArchive {
             // Back from a server: the File menu says Move to Trash again (Delete… was the server's).
             return Answer(isEnabled: false, title: action == #selector(Pane.moveToTrash(_:)) ? String(localized: "Move to Trash") : nil)

@@ -262,6 +262,7 @@ private struct GeneralSettings: View {
             } header: {
                 Text("Default File Browser")
             }
+            FinderReplacementSection(isFileViewer: $isFileViewer)
             Section("Command Line") {
                 // The command's name, as typed: not translated.
                 LabeledContent {

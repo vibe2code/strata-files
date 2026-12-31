@@ -9,11 +9,13 @@ file wins.
 Every upstream release is merged into this branch by a workflow. A line this fork changes is a line that can conflict,
 so change as few of upstream's lines as possible:
 
-- Put new code in new files: `Sources/Strata/Compatibility/` for the app, `macos15/` for tooling. A call site gets a
-  one-line change that calls into them.
+- Put new code in new files: `Sources/Strata/Compatibility/` for what macOS 15 lacks, `Sources/Strata/Additions/` for
+  this fork's own features, `macos15/` for tooling. A call site gets a one-line change that calls into them.
 - Don't reformat, rename, reorder or "improve" upstream code, and don't fix upstream's bugs here: report them upstream.
-- Don't add or change user-facing text. `Localization/en.json` records each string's file and line, and upstream
-  regenerates it: leave it and the other language files alone, even though edits here shift those lines.
+- Don't add to or change upstream's text. `Localization/en.json` records each string's file and line, and upstream
+  regenerates it: leave it and the other language files alone, even though edits here shift those lines. Text of this
+  fork's features is `forkText("…")`, translated in `macos15/Localization/ru.json` (the owner reads Russian). Run
+  `python3 macos15/localize.py --check` after changing any.
 - Don't touch upstream's tests, docs, website or `AGENTS.md`.
 - `.github/workflows/` holds only this fork's `macos15-*.yml`. The sync keeps it that way, and has to: the token a
   workflow runs with may not push a change to a workflow file.
