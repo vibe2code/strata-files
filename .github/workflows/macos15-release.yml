@@ -8,9 +8,9 @@ run-name: ${{ inputs.publish == false && 'Build' || 'Release' }} for macOS 15 fr
 # The app is for Apple silicon only. The runner that compiles it can be an Intel one all the same: GitHub is often
 # short of Apple silicon Macs, and this way only the short launch job waits for one.
 #
-# When GitHub finds no Mac for the launch job within a quarter of an hour, it drops the job. The build is published
-# all the same if everything it requires was found in the macOS 15.4 SDK, and its notes say it wasn't launched. A
-# launch that ran and failed always stops the release.
+# When GitHub finds no Mac for the launch (macos15-launch.yml) within a quarter of an hour, the build is published all
+# the same if everything it requires was found in the macOS 15.4 SDK, and its notes say it wasn't launched. A launch
+# that ran and failed always stops the release.
 #
 #   Actions tab -> macOS 15 release -> Run workflow     builds and publishes the default branch
 #   "macOS 15 sync" calls this after it merges a new upstream release.
@@ -290,7 +290,7 @@ jobs:
         with:
           name: ${{ steps.version.outputs.artifact }}-probe
           path: probe/
-          retention-days: 3
+          retention-days: 7
           if-no-files-found: error
 
       - name: Remove the temporary keychain
@@ -300,101 +300,72 @@ jobs:
   # The build above ran on macOS 26. This is the system the fork exists for.
   launch:
     needs: build
-    runs-on: macos-15
-    timeout-minutes: 20
-    # The release job reads how this ended: failed, or never started for want of a Mac.
-    continue-on-error: ${{ inputs.publish != false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      actions: write
+    outputs:
+      launched: ${{ steps.launch.outputs.launched }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Checkout the launch check for this build
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.build.outputs.sha }}
-          sparse-checkout: |
-            scripts
-            macos15
-
-      - name: Select the newest Xcode
-        run: macos15/select-xcode.sh
-
-      - name: Download the build
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.build.outputs.artifact }}
-          path: ${{ runner.temp }}/download
-
-      - name: Download the resource probe
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.build.outputs.artifact }}-probe
-          path: ${{ runner.temp }}/probe
-
-      - name: Verify the bundle and launch the app on macOS 15
+      - name: Launch the build on macOS 15
+        id: launch
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+          SYMBOLS: ${{ needs.build.outputs.symbols }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          sw_vers
-          [ "$(sw_vers -productVersion | cut -d. -f1)" = 15 ] || { echo "::error::this runner is not macOS 15"; exit 1; }
-          ditto -x -k "$RUNNER_TEMP/download/Strata.zip" "$RUNNER_TEMP/unpacked"
-          app="$RUNNER_TEMP/unpacked/Strata Files.app"
-          codesign --verify --deep --strict "$app"
-          "$app/Contents/Helpers/stratafiles" --help | grep -F 'usage: stratafiles '
-          sdef "$app" | xmllint --noout --dtdvalid /System/Library/DTDs/sdef.dtd -
-          # Every executable in the bundle, including the helpers a launch doesn't start.
-          python3 macos15/check-imports.py "$app"
-          # An artifact doesn't keep a file's permissions.
-          chmod +x "$RUNNER_TEMP/probe/StrataResourceCheck"
-          python3 scripts/check-app-resources.py "$app" "$RUNNER_TEMP/probe/StrataResourceCheck" "$RUNNER_TEMP/probe/sample.md"
-          python3 scripts/run-test-check.py --packaged-app --output-directory "$RUNNER_TEMP/strata-test-diagnostics/launch" -- swift scripts/check-launch.swift "$app"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/macos15-launch.yml/dispatches" \
+            -f ref="$BRANCH" -F return_run_details=true \
+            -f "inputs[run]=$GITHUB_RUN_ID" -f "inputs[artifact]=$ARTIFACT" -f "inputs[sha]=$SHA" --jq .workflow_run_id)"
+          [[ "$run" =~ ^[0-9]+$ ]] || { echo "::error::could not tell which run was started: $run"; exit 1; }
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "$url"
+          gave_up=false
+          while :; do
+            read -r status conclusion runner < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq \
+              '.jobs[0] | "\(.status) \(.conclusion) \(if (.runner_name // "") == "" then "none" else "runner" end)"' || echo "unknown null none")
+            if [ "$status" = completed ]; then break; fi
+            # GitHub itself drops a job that has waited a quarter of an hour, and calls that a failure.
+            if [ "$gave_up" = false ] && [ "$runner" = none ] && [ "$SECONDS" -ge 840 ]; then
+              gave_up=true
+              gh run cancel "$run" --repo "$GITHUB_REPOSITORY" || true
+            fi
+            sleep 15
+          done
+          echo "launch: $conclusion, $runner, gave up: $gave_up, symbols checked: ${SYMBOLS:-false}"
+          if [ "$conclusion" = success ]; then
+            echo "launched=true" >> "$GITHUB_OUTPUT"
+          elif [ "$runner" = none ] || { [ "$gave_up" = true ] && [ "$conclusion" = cancelled ]; }; then
+            if [ "$SYMBOLS" != true ]; then
+              echo "::error::GitHub had no free Mac to launch the app on macOS 15, and nothing else checked it."
+              exit 1
+            fi
+            echo "::warning::GitHub had no free Mac with macOS 15, so this build was not launched there: $url"
+            echo "launched=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::The launch on macOS 15 did not succeed ($conclusion): $url"
+            exit 1
+          fi
 
-      - name: Picture the window
-        continue-on-error: true
-        run: macos15/screenshot.sh "$RUNNER_TEMP/unpacked/Strata Files.app" "$RUNNER_TEMP/strata-test-diagnostics/launch/window.png"
-
-      - name: Preserve launch diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: launch-on-macos-15-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/strata-test-diagnostics/launch/
-          retention-days: 7
-          if-no-files-found: ignore
+      - name: Stop the launch when this run is stopped
+        if: cancelled() && steps.launch.outputs.run != ''
+        env:
+          RUN: ${{ steps.launch.outputs.run }}
+        run: gh run cancel "$RUN" --repo "$GITHUB_REPOSITORY" || true
 
   release:
     needs: [build, launch]
-    # Not when the run was stopped by hand.
-    if: ${{ !cancelled() && inputs.publish != false && needs.build.result == 'success' }}
+    if: inputs.publish != false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      actions: read
       contents: write
     steps:
-      - name: See how the launch on macOS 15 ended
-        id: launch
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SYMBOLS: ${{ needs.build.outputs.symbols }}
-        run: |
-          set -euo pipefail
-          # The job is called "launch", or "release / launch" when the sync called this workflow.
-          job="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name | test("(^|/ )launch$"))][0] | "\(.conclusion) \(if (.runner_name // "") == "" then "none" else "runner" end)"')"
-          echo "launch: $job, symbols checked: ${SYMBOLS:-false}"
-          case "$job" in
-            "success runner")
-              echo "launched=true" >> "$GITHUB_OUTPUT" ;;
-            "cancelled none" | "failure none")
-              if [ "$SYMBOLS" != true ]; then
-                echo "::error::GitHub had no free Mac to launch the app on macOS 15, and nothing else checked it."
-                exit 1
-              fi
-              echo "::warning::GitHub had no free Mac with macOS 15: publishing a build that wasn't launched there."
-              echo "launched=false" >> "$GITHUB_OUTPUT" ;;
-            *)
-              echo "::error::The launch on macOS 15 did not succeed ($job), so nothing is published."
-              exit 1 ;;
-          esac
-
       - name: Download the build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -408,7 +379,7 @@ jobs:
           SHA: ${{ needs.build.outputs.sha }}
           VERSION: ${{ needs.build.outputs.version }}
           BUILD: ${{ needs.build.outputs.build }}
-          LAUNCHED: ${{ steps.launch.outputs.launched }}
+          LAUNCHED: ${{ needs.launch.outputs.launched }}
         run: |
           set -euo pipefail
           if [ "$LAUNCHED" != true ]; then

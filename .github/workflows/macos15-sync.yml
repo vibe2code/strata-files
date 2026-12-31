@@ -142,7 +142,7 @@ jobs:
     needs: sync
     if: needs.sync.outputs.release == 'true'
     permissions:
-      actions: read
+      actions: write
       contents: write
     uses: ./.github/workflows/macos15-release.yml
     with:
@@ -151,8 +151,8 @@ jobs:
 
   report:
     needs: [sync, release]
-    # A job GitHub found no Mac for ends as cancelled, not failed. Stopping the run by hand reports nothing.
-    if: ${{ !cancelled() && (needs.sync.result == 'failure' || needs.release.result == 'failure' || needs.release.result == 'cancelled' || needs.release.result == 'success') }}
+    # always(), because !cancelled() skipped this job when GitHub had dropped one of the release's for want of a Mac.
+    if: ${{ always() && (needs.sync.result == 'failure' || needs.sync.outputs.release == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -160,7 +160,12 @@ jobs:
       contents: read
       issues: write
     steps:
+      - name: Note that the run was stopped
+        if: cancelled()
+        run: echo "STOPPED=true" >> "$GITHUB_ENV"
+
       - name: Open, update or close the issue
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.sync.outputs.tag }}
@@ -188,6 +193,10 @@ jobs:
             echo "::warning::GitHub had no free Mac for: $waiting. The next sync tries again."
             exit 0
           fi
+          if [ "$broken" = 0 ] && [ "${STOPPED:-}" = true ]; then
+            echo "This run was stopped by hand."
+            exit 0
+          fi
           {
             if [ -n "$CONFLICTS" ]; then
               echo "Upstream $TAG conflicts with this fork's changes, so nothing was merged or published. Conflicting files:"
@@ -205,7 +214,7 @@ jobs:
               echo "- If the build failed, upstream most likely uses an API that macOS 15 lacks. The failed step shows the"
               echo "  compiler's errors; the \"macOS 15 availability report\" workflow lists every such place at once. Wrap each in"
               echo "  \`if #available(macOS 26, *)\` with a fallback for macOS 15 and push to \`$BRANCH\`: the next sync releases it."
-              echo "- If the launch on macOS 15 failed, its artifact holds the log and a picture of the screen."
+              echo "- If the launch failed, the \"macOS 15 launch\" run it links to holds the log and a picture of the screen."
             else
               echo "The sync with upstream ${TAG:-} failed before anything was merged."
             fi

@@ -32,6 +32,7 @@ silicon. Upstream needs macOS 26. Everything here runs on GitHub Actions: no ser
 | --- | --- | --- |
 | **macOS 15 sync** | four times a day, or by hand | Asks upstream for its latest release and merges it if this branch lacks it. Then, if the branch's code has no release yet, calls the release workflow. |
 | **macOS 15 release** | from a sync, or by hand | Builds with the macOS 26 SDK, launches the build on macOS 15, signs the update, publishes a GitHub Release with `appcast.xml`. With `publish` off it stops before publishing. |
+| **macOS 15 launch** | from a release | Starts the build on a Mac with macOS 15. |
 | **macOS 15 availability report** | by hand | Lists every use of an API macOS 15.4 lacks, in all modules at once, and the SF Symbols the code names. |
 
 A release is `v<upstream version>-macos15.<build>`, where the build number is the number of commits on the branch.
@@ -45,9 +46,10 @@ Two checks stand between a build and a release:
 
 1. The build job looks up each framework and symbol the app's executables require in the macOS 15.4 SDK. Anything
    missing would keep the app from opening, so it stops the release. This needs no Mac with macOS 15.
-2. The launch job starts the app on macOS 15 and opens every view. It needs an Apple silicon runner. A launch that
-   fails stops the release. When GitHub has no Mac for it, the release goes out on the first check alone and its notes
-   say so: otherwise a shortage at GitHub would hold updates back for as long as it lasts.
+2. **macOS 15 launch** starts the app on macOS 15 and opens every view. It needs an Apple silicon runner. A launch
+   that fails stops the release. When GitHub has no Mac for it within a quarter of an hour, the release goes out on the
+   first check alone and its notes say so: otherwise a shortage at GitHub would hold updates back for as long as it
+   lasts. Re-run the cancelled launch from its page, within a week, to try the same build later.
 
 If such a release misbehaves, install the one before it from the releases page by hand, and turn off automatic
 updates in the app's settings until there is a newer one.
@@ -65,8 +67,8 @@ once a release goes out.
   the tag into `macos15/UPSTREAM_VERSION` and push. The next sync releases it, or run **macOS 15 release** now.
 - **The build fails.** Upstream started using something macOS 15 lacks. Run **macOS 15 availability report** for
   the full list, add the `#available` checks and push.
-- **The launch on macOS 15 fails.** The build is fine but the app misbehaves there; the launch job's artifact holds
-  its log and a picture of the screen.
+- **The launch on macOS 15 fails.** The build is fine but the app misbehaves there; the artifact of the **macOS 15
+  launch** run holds its log and a picture of the screen.
 
 GitHub turns a scheduled workflow off after 60 days without a commit to the repository and says so by email. Turn
 it back on in the Actions tab.

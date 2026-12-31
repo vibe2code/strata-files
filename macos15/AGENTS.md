@@ -41,13 +41,13 @@ The deployment target is macOS 15.4 and the SDK is macOS 26, so the compiler nam
   quarter of an hour, and **macOS 15 release** with `publish` off builds the app and launches it on a macOS 15 runner
   without publishing anything.
 - The app is for Apple silicon only: add no Intel build, and no code for one. Compiling happens on Intel runners only
-  because GitHub is often short of Apple silicon ones; the launch job needs an Apple silicon runner. When it gets
+  because GitHub is often short of Apple silicon ones; the launch needs an Apple silicon runner. When it gets
   none, the release goes out on the check against the macOS 15.4 SDK alone (`macos15/check-imports.py --sdk`).
-- The launch job's artifact holds a picture of the app's window on macOS 15. Look at it after a change to anything
-  visible: macOS 15 has no Liquid Glass, and a layout that leans on it can look wrong while every check passes.
+- The artifact of **macOS 15 launch** holds a picture of the app's window on macOS 15. Look at it after a change to
+  anything visible: macOS 15 has no Liquid Glass, and a layout that leans on it can look wrong while every check passes.
 - A release is published only by **macOS 15 release** (by hand) or **macOS 15 sync** (on its schedule). Installed
-  copies update to it. After a change of the fork's own, see the build launch on macOS 15 before publishing it: in the
-  launch job, or on a Mac with macOS 15 if GitHub has none.
+  copies update to it. After a change of the fork's own, see the build launch on macOS 15 before publishing it: in
+  **macOS 15 launch**, or on a Mac with macOS 15 if GitHub has none.
 
 ## Commits
 
