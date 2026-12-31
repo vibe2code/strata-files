@@ -52,6 +52,14 @@ final class MaterialSurface: NSVisualEffectView, GlassSurface {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        // A see-through panel shows what is behind it. In an ordinary window the material lies over the window's own
+        // content, as glass does: the filter capsule over the files.
+        blendingMode = window.isOpaque ? .withinWindow : .behindWindow
+    }
+
     /// A rounded rectangle that stretches between its corners, as `maskImage` expects.
     private nonisolated static func mask(cornerRadius radius: CGFloat) -> NSImage? {
         guard radius > 0 else { return nil }

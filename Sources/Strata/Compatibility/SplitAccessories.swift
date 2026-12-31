@@ -16,7 +16,8 @@ final class SplitAccessories {
         if #available(macOS 26.0, *) {
             item.addBottomAlignedAccessoryViewController(NativeSplitAccessory.holding(bar))
         } else {
-            let edgeBar = EdgeBar(bar, at: .bottom, of: item.viewController)
+            // A sidebar's rows scroll under its footer: the footer needs the sidebar's own material behind it.
+            let edgeBar = EdgeBar(bar, at: .bottom, of: item.viewController, material: item.behavior == .sidebar ? .sidebar : nil)
             bars.append(edgeBar)
             if viewsAreLoaded { edgeBar.install() }
         }
@@ -30,7 +31,7 @@ final class SplitAccessories {
             item.topAlignedAccessoryViewControllers = bar.map { [NativeSplitAccessory.holding($0)] } ?? []
         } else {
             topBar?.remove()
-            topBar = bar.map { EdgeBar($0, at: .top, of: item.viewController) }
+            topBar = bar.map { EdgeBar($0, at: .top, of: item.viewController, material: nil) }
             if viewsAreLoaded { topBar?.install() }
         }
     }
@@ -94,14 +95,22 @@ private final class EdgeBar {
     private let edge: Edge
     private weak var owner: NSViewController?
     /// The bar's own parent, as AppKit's accessory container is on macOS 26: a themed bar colors its parent's bounds.
-    private let holder = NSView()
+    private let holder: NSView
     private var isInstalled = false
     private var height: CGFloat = 0
 
-    init(_ bar: SplitAccessoryBar, at edge: Edge, of owner: NSViewController) {
+    init(_ bar: SplitAccessoryBar, at edge: Edge, of owner: NSViewController, material: NSVisualEffectView.Material?) {
         self.bar = bar
         self.edge = edge
         self.owner = owner
+        if let material {
+            let backdrop = NSVisualEffectView()
+            backdrop.material = material
+            backdrop.blendingMode = .behindWindow
+            holder = backdrop
+        } else {
+            holder = NSView()
+        }
     }
 
     func install() {

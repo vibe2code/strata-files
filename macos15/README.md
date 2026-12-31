@@ -29,22 +29,30 @@ silicon. Upstream needs macOS 26. Everything here runs on GitHub Actions: no ser
 
 | Workflow | When | What |
 | --- | --- | --- |
-| **macOS 15 sync** | four times a day, or by hand | Asks upstream for its latest release. If this branch lacks it: merges it, pushes, and calls the release workflow. |
-| **macOS 15 release** | after a sync, or by hand | Builds on macOS 26, launches the build on macOS 15, signs the update, publishes a GitHub Release with `appcast.xml`. |
-| **macOS 15 availability report** | by hand | Lists every use of an API macOS 15.4 lacks, in all modules at once. |
+| **macOS 15 sync** | four times a day, or by hand | Asks upstream for its latest release and merges it if this branch lacks it. Then, if the branch's code has no release yet, calls the release workflow. |
+| **macOS 15 release** | from a sync, or by hand | Builds with the macOS 26 SDK, launches the build on macOS 15, signs the update, publishes a GitHub Release with `appcast.xml`. With `publish` off it stops before publishing. |
+| **macOS 15 availability report** | by hand | Lists every use of an API macOS 15.4 lacks, in all modules at once, and the SF Symbols the code names. |
 
 A release is `v<upstream version>-macos15.<build>`, where the build number is the number of commits on the branch.
 Sparkle compares build numbers, so a fix made here reaches installed copies even when upstream's version is the same.
 
+The build runs on an Intel runner and makes an Apple silicon app: GitHub is often short of Apple silicon Macs, and
+this way only the short launch on macOS 15 waits for one. The `MACOS15_BUILD_RUNNER` variable (or the release
+workflow's `runner` choice) picks another: `macos-26` or `xcode-27`.
+
+A sync that finds no free Mac at GitHub fails and is tried again by the next one. So is a commit pushed here by
+hand: any commit that changes what a release is made of gets released by the next sync.
+
 ### When a sync fails
 
-The sync opens an issue and publishes nothing.
+The sync opens an issue ("macOS 15: the build needs a hand") and publishes nothing. It closes the issue itself
+once a release goes out.
 
 - **The merge conflicts.** Upstream changed lines this fork also changed. Merge by hand:
   `git fetch upstream --tags && git merge v1.2.3`, resolve, keep `.github/workflows` as this branch has it, write
-  the tag into `macos15/UPSTREAM_VERSION`, push, run **macOS 15 release**.
+  the tag into `macos15/UPSTREAM_VERSION` and push. The next sync releases it, or run **macOS 15 release** now.
 - **The build fails.** Upstream started using something macOS 15 lacks. Run **macOS 15 availability report** for
-  the full list, add the `#available` checks, push, run **macOS 15 release**.
+  the full list, add the `#available` checks and push.
 - **The launch on macOS 15 fails.** The build is fine but the app misbehaves there; the launch job's artifact holds
   its log and a picture of the screen.
 
@@ -77,5 +85,5 @@ rm key.der
 
 ## Building on your Mac
 
-`scripts/build.sh` works as upstream describes, with Xcode 26.4 or later (the macOS 26.4 SDK) on macOS 15.4 or
-later. A build made this way has no version and never updates itself.
+`scripts/build.sh` works as upstream describes. It needs Xcode 26.4 or later, for the macOS 26.4 SDK, which means
+a Mac running macOS 26: on macOS 15 use the workflows. A build made this way has no version and never updates itself.
