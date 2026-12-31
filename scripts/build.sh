@@ -99,8 +99,9 @@ identity="${identity:--}"
 sign=(--force --sign "$identity")
 signer="ad-hoc"
 if [[ "$identity" != "-" ]]; then
-  # Hardened library validation needs a Team ID shared by Strata and its frameworks.
-  sign+=(--options runtime)
+  # Hardened library validation needs a Team ID shared by Strata and its frameworks. A self-signed certificate has
+  # none: STRATA_HARDENED_RUNTIME=0 signs without the hardened runtime.
+  if [[ "${STRATA_HARDENED_RUNTIME:-1}" == 1 ]]; then sign+=(--options runtime); fi
   if [[ -n "${STRATA_KEYCHAIN:-}" ]]; then sign+=(--keychain "$STRATA_KEYCHAIN"); fi
   if [[ "${STRATA_TIMESTAMP:-}" == 1 ]]; then sign+=(--timestamp); fi
   signer="$identity"

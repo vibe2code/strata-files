@@ -1,0 +1,327 @@
+name: macOS 15 release
+run-name: ${{ inputs.publish == false && 'Build' || 'Release' }} for macOS 15 from ${{ inputs.ref || github.ref_name }}
+
+# Builds Strata Files.app for macOS 15.4 and later on a macOS 26 runner (the code needs the macOS 26 SDK), launches
+# that same build on a fresh macOS 15 runner, and publishes it as a GitHub Release with the appcast installed copies
+# read (SUFeedURL in Resources/Info.plist points at this repository's latest release).
+#
+#   Actions tab -> macOS 15 release -> Run workflow     builds and publishes the default branch
+#   "macOS 15 sync" calls this after it merges a new upstream release.
+#
+# The version is upstream's (macos15/UPSTREAM_VERSION). The build number is the number of commits, so a later commit
+# is always a newer build. The release tag is v<version>-macos15.<build>.
+#
+# Secrets (Settings -> Secrets and variables -> Actions):
+#   SPARKLE_ED_PRIVATE_KEY   the EdDSA key that signs updates; its public half is SUPublicEDKey in
+#                            Resources/Info.plist. Required to publish.
+#   MACOS15_CERT_P12         base64 of a self-signed code-signing certificate and its key, exported as .p12
+#   MACOS15_CERT_PASSWORD    the .p12's password
+# The certificate isn't Apple's, so Gatekeeper treats the app like any unnotarized one. What it gives is a signature
+# that stays the same from build to build: macOS ties privacy grants (Full Disk Access, Documents), keychain items and
+# the archive service's container to the signature, and an ad-hoc signature changes with every build.
+# Without the certificate the build is signed ad-hoc.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub Release (installed copies update to it)
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: true
+    outputs:
+      tag:
+        value: ${{ jobs.build.outputs.tag }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos15-release
+  cancel-in-progress: false
+
+env:
+  HAS_CERTIFICATE: ${{ secrets.MACOS15_CERT_P12 != '' }}
+  HAS_UPDATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY != '' }}
+  PUBLISH: ${{ inputs.publish != false }}
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      APP: build/Strata Files.app
+    outputs:
+      sha: ${{ steps.version.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      tag: ${{ steps.version.outputs.tag }}
+      artifact: ${{ steps.version.outputs.artifact }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.sha }}
+          # The build number counts commits.
+          fetch-depth: 0
+
+      - name: Refuse to publish an update nobody could verify
+        if: env.PUBLISH == 'true' && env.HAS_UPDATE_KEY != 'true'
+        run: |
+          echo "::error::SPARKLE_ED_PRIVATE_KEY is not set (see the top of macos15-release.yml)."
+          exit 1
+
+      - name: Select the newest Xcode
+        run: macos15/select-xcode.sh
+
+      - name: Work out the version
+        id: version
+        run: |
+          set -euo pipefail
+          upstream="$(tr -d '[:space:]' < macos15/UPSTREAM_VERSION)"
+          [[ "$upstream" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]] || {
+            echo "::error::macos15/UPSTREAM_VERSION holds '$upstream', not a tag like v1.2.3"; exit 1; }
+          version="${upstream#v}"
+          build="$(git rev-list --count HEAD)"
+          echo "STRATA_VERSION=$version" >> "$GITHUB_ENV"
+          echo "STRATA_BUILD_NUMBER=$build" >> "$GITHUB_ENV"
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "version=$version"
+            echo "build=$build"
+            echo "tag=v$version-macos15.$build"
+            echo "artifact=Strata-$version-macos15-build$build"
+          } >> "$GITHUB_OUTPUT"
+          echo "building Strata Files $version (build $build) for macOS 15"
+
+      - name: Resolve locked packages
+        run: python3 scripts/resolve-packages.py
+
+      - name: Import the signing certificate into a temporary keychain
+        if: env.HAS_CERTIFICATE == 'true'
+        env:
+          CERT_P12: ${{ secrets.MACOS15_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS15_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS="$(uuidgen)"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # Without this, codesign waits on a keychain prompt nobody can answer.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychain -d user -s "$KC" login.keychain-db
+          # A self-signed certificate is not a "valid" identity to macOS, only a matching one: name it by its hash.
+          IDENTITY=$(security find-identity -p codesigning "$KC" | awk '/^ *[0-9]+\) [0-9A-F]{40} /{print $2; exit}')
+          [ -n "$IDENTITY" ] || { echo "::error::no code-signing identity in MACOS15_CERT_P12"; exit 1; }
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "SIGN_KEYCHAIN=$KC" >> "$GITHUB_ENV"
+
+      - name: Build Strata Files.app
+        run: |
+          set -euo pipefail
+          if [ "$HAS_CERTIFICATE" != true ]; then
+            echo "::warning::MACOS15_CERT_P12 is not set: this build is signed ad-hoc, and macOS will ask for its privacy grants again."
+          fi
+          # A self-signed certificate has no Team ID, which the hardened runtime needs to load the app's frameworks.
+          STRATA_SIGNING_IDENTITY="${SIGN_IDENTITY:-}" STRATA_KEYCHAIN="${SIGN_KEYCHAIN:-}" STRATA_HARDENED_RUNTIME=0 \
+            scripts/build.sh release
+
+      - name: Check the app
+        run: |
+          set -euo pipefail
+          codesign --verify --strict --deep --verbose=2 "$APP"
+          codesign -dvv "$APP" 2>&1 | grep -E "^(Authority|Signature|Identifier|TeamIdentifier)" || true
+          codesign -d -r- "$APP" 2>&1 | grep -F "designated" || true
+          echo "version $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" \
+               "build $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")" \
+               "minimum macOS $(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")"
+          echo "architectures: $(lipo -archs "$APP/Contents/MacOS/Strata Files")"
+          "$APP/Contents/Helpers/stratafiles" --help | grep -F 'usage: stratafiles '
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          stage="$RUNNER_TEMP/dmg"
+          rm -rf "$stage" && mkdir -p "$stage"
+          ditto "$APP" "$stage/${APP##*/}"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "Strata Files" -srcfolder "$stage" -fs HFS+ -format UDZO -ov dist/Strata.dmg
+          ditto -c -k --keepParent "$APP" dist/Strata.zip
+          (cd dist && shasum -a 256 Strata.dmg Strata.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          set -euo pipefail
+          minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")
+          upstream="docs/release-notes/$VERSION.md"
+          python3 macos15/release-notes.py "$VERSION" "$BUILD" "$minimum" "$upstream" > dist/RELEASE_NOTES.md
+          # The update window shows upstream's notes: HTML from GitHub's Markdown renderer, which also sanitizes it.
+          if [ -f "$upstream" ]; then
+            gh api markdown -f mode=markdown -F text=@"$upstream" > "$RUNNER_TEMP/notes.html"
+            # It goes inside a CDATA section; anything that could end it falls back to the link.
+            if grep -q ']]>' "$RUNNER_TEMP/notes.html"; then rm "$RUNNER_TEMP/notes.html"; fi
+          fi
+
+      - name: Sign the update and write the appcast
+        if: env.HAS_UPDATE_KEY == 'true'
+        env:
+          UPDATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Sparkle's own tools come with the package the app is built with, already checked against its checksum.
+          sign_update=$(find .build/artifacts -type f -name sign_update -perm +111 | head -1)
+          [ -n "$sign_update" ] || { echo "::error::Sparkle's sign_update is not among the resolved packages"; exit 1; }
+          key="$RUNNER_TEMP/update.key"
+          printf '%s' "$UPDATE_KEY" > "$key"
+          trap 'rm -f "$key"' EXIT
+          attributes=$("$sign_update" --ed-key-file "$key" dist/Strata.zip)
+          [[ "$attributes" =~ ^sparkle:edSignature=\"([A-Za-z0-9+/=]+)\"\ length=\"[0-9]+\"$ ]] || { echo "::error::unexpected sign_update output"; exit 1; }
+          # The check an installed copy makes: this archive against the key in the app that was just built.
+          swift macos15/verify-update.swift "$APP" dist/Strata.zip "${BASH_REMATCH[1]}"
+          build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
+          minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")
+          date=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')
+          if [ -s "$RUNNER_TEMP/notes.html" ]; then
+            notes="<description><![CDATA[$(cat "$RUNNER_TEMP/notes.html")]]></description>"
+          else
+            notes="<sparkle:releaseNotesLink>https://github.com/$REPOSITORY/releases/tag/$TAG</sparkle:releaseNotesLink>"
+          fi
+          cat > dist/appcast.xml <<XML
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>Strata Files for macOS 15</title>
+              <item>
+                <title>Strata Files $VERSION</title>
+                <pubDate>$date</pubDate>
+                <sparkle:version>$build</sparkle:version>
+                <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>$minimum</sparkle:minimumSystemVersion>
+                $notes
+                <enclosure url="https://github.com/$REPOSITORY/releases/download/$TAG/Strata.zip" $attributes type="application/octet-stream"/>
+              </item>
+            </channel>
+          </rss>
+          XML
+          # The feed itself is signed too (Info.plist requires it), so nobody can point installed copies elsewhere.
+          "$sign_update" --ed-key-file "$key" --disable-signing-warning dist/appcast.xml
+          xmllint --noout dist/appcast.xml
+          cat dist/appcast.xml
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+          # A disk image and a zip are already compressed.
+          compression-level: 0
+
+      - name: Remove the temporary keychain
+        if: always() && env.SIGN_KEYCHAIN != ''
+        run: security delete-keychain "$SIGN_KEYCHAIN" || true
+
+  # The build above ran on macOS 26. This is the system the fork exists for.
+  launch:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the launch check for this build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.build.outputs.sha }}
+          sparse-checkout: |
+            scripts
+            macos15
+
+      - name: Select the newest Xcode
+        run: macos15/select-xcode.sh
+
+      - name: Download the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/download
+
+      - name: Verify the bundle and launch the app on macOS 15
+        run: |
+          set -euo pipefail
+          sw_vers
+          [ "$(sw_vers -productVersion | cut -d. -f1)" = 15 ] || { echo "::error::this runner is not macOS 15"; exit 1; }
+          ditto -x -k "$RUNNER_TEMP/download/Strata.zip" "$RUNNER_TEMP/unpacked"
+          app="$RUNNER_TEMP/unpacked/Strata Files.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/Helpers/stratafiles" --help | grep -F 'usage: stratafiles '
+          sdef "$app" | xmllint --noout --dtdvalid /System/Library/DTDs/sdef.dtd -
+          python3 scripts/run-test-check.py --packaged-app --output-directory "$RUNNER_TEMP/strata-test-diagnostics/launch" -- swift scripts/check-launch.swift "$app"
+
+      - name: Picture the window
+        continue-on-error: true
+        run: macos15/screenshot.sh "$RUNNER_TEMP/unpacked/Strata Files.app" "$RUNNER_TEMP/strata-test-diagnostics/launch/window.png"
+
+      - name: Preserve launch diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launch-on-macos-15-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strata-test-diagnostics/launch/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  release:
+    needs: [build, launch]
+    if: inputs.publish != false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ needs.build.outputs.sha }}
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD: ${{ needs.build.outputs.build }}
+        run: |
+          set -euo pipefail
+          assets=(dist/Strata.dmg dist/Strata.zip dist/SHA256SUMS.txt dist/appcast.xml)
+          title="Strata Files $VERSION for macOS 15 (build $BUILD)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # The same commit built again: the archive changed, so its signature in the appcast has to follow.
+            gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file dist/RELEASE_NOTES.md --latest
+          else
+            gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "$title" \
+              --notes-file dist/RELEASE_NOTES.md --latest
+          fi

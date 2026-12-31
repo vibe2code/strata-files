@@ -1,0 +1,155 @@
+name: macOS 15 sync
+run-name: Sync with upstream ${{ inputs.tag || '(latest release)' }}
+
+# Four times a day, asks upstream (cristipufu/strata-files) for its latest release. When this branch doesn't have it
+# yet, merges it (macos15/sync-upstream.sh), pushes the merge, and builds and publishes it for macOS 15
+# (macos15-release.yml). Installed copies then update themselves.
+#
+# When the merge conflicts, or the merged code no longer builds or launches on macOS 15 (upstream started using
+# something macOS 15 lacks), nothing is published and an issue says what to fix. A failed build leaves its merge on
+# the branch: fix it there, then run "macOS 15 release".
+#
+#   Actions tab -> macOS 15 sync -> Run workflow     checks now; a tag picks a release other than the latest
+#
+# GitHub turns scheduled workflows off after 60 days without a commit to the repository, and says so by email:
+# turn it back on in the Actions tab.
+on:
+  schedule:
+    - cron: "23 1,7,13,19 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream release tag to merge (empty for the latest release)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos15-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: cristipufu/strata-files
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.upstream.outputs.tag }}
+      merged: ${{ steps.merge.outputs.merged }}
+      sha: ${{ steps.merge.outputs.sha }}
+      conflicts: ${{ steps.merge.outputs.conflicts }}
+    steps:
+      - name: Find upstream's release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Passed as env, never interpolated into the script, so a tag name can't reach the shell as code.
+          REQUESTED: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="$REQUESTED"
+          if [ -z "$tag" ]; then tag="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"; fi
+          [[ "$tag" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::'$tag' is not a release tag like v1.2.3"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "upstream release: $tag"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Merge it
+        id: merge
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          before="$(git rev-parse HEAD)"
+          status=0
+          UPSTREAM_URL="https://github.com/$UPSTREAM.git" macos15/sync-upstream.sh "$TAG" > "$RUNNER_TEMP/sync.txt" || status=$?
+          cat "$RUNNER_TEMP/sync.txt"
+          if [ "$status" = 3 ]; then
+            {
+              echo "conflicts<<CONFLICTS"
+              sed -n '/^conflicts:$/,$p' "$RUNNER_TEMP/sync.txt" | tail -n +2 | head -100
+              echo "CONFLICTS"
+            } >> "$GITHUB_OUTPUT"
+            echo "::error::Upstream $TAG conflicts with this branch's changes."
+            exit 1
+          fi
+          [ "$status" = 0 ] || exit "$status"
+          if [ "$(git rev-parse HEAD)" = "$before" ]; then
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: sync
+    if: needs.sync.outputs.merged == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/macos15-release.yml
+    with:
+      ref: ${{ needs.sync.outputs.sha }}
+    secrets: inherit
+
+  report:
+    needs: [sync, release]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.sync.outputs.tag }}
+          MERGED: ${{ needs.sync.outputs.merged }}
+          CONFLICTS: ${{ needs.sync.outputs.conflicts }}
+          BRANCH: ${{ github.ref_name }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="macOS 15: upstream ${TAG:-release} needs a hand"
+          {
+            if [ "$MERGED" = true ]; then
+              echo "Upstream $TAG merged into \`$BRANCH\`, but the result did not build or launch on macOS 15, so no release was published."
+              echo
+              echo "Most likely upstream now uses an API that macOS 15 lacks. The failed step in the run below shows the compiler's errors;"
+              echo "the \"macOS 15 availability report\" workflow lists every such place at once. Wrap each in \`if #available(macOS 26, *)\`"
+              echo "with a fallback for macOS 15, push to \`$BRANCH\`, then run the \"macOS 15 release\" workflow."
+            elif [ -n "$CONFLICTS" ]; then
+              echo "Upstream $TAG conflicts with this fork's changes, so nothing was merged or published. Conflicting files:"
+              echo
+              echo '```'
+              echo "$CONFLICTS"
+              echo '```'
+              echo
+              echo "Merge it by hand: \`macos15/sync-upstream.sh $TAG\` reports the same files; \`git merge\` the tag, resolve them"
+              echo "(keep \`.github/workflows\` as this branch has it), set \`macos15/UPSTREAM_VERSION\` to \`$TAG\`, push to \`$BRANCH\`,"
+              echo "then run the \"macOS 15 release\" workflow."
+            else
+              echo "The sync with upstream failed before anything was merged."
+            fi
+            echo
+            echo "Run: $RUN"
+          } > "$RUNNER_TEMP/body.md"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
