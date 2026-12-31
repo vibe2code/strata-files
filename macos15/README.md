@@ -30,17 +30,17 @@ silicon. Upstream needs macOS 26. Everything here runs on GitHub Actions: no ser
 | Workflow | When | What |
 | --- | --- | --- |
 | **macOS 15 sync** | four times a day, or by hand | Asks upstream for its latest release and merges it if this branch lacks it. Then, if the branch's code has no release yet, calls the release workflow. |
-| **macOS 15 release** | from a sync, or by hand | Builds with the macOS 26 SDK, launches the same code on macOS 15, signs the update, publishes a GitHub Release with `appcast.xml`. With `publish` off it stops before publishing. |
+| **macOS 15 release** | from a sync, or by hand | Builds with the macOS 26 SDK, launches the build on macOS 15, signs the update, publishes a GitHub Release with `appcast.xml`. With `publish` off it stops before publishing. |
 | **macOS 15 availability report** | by hand | Lists every use of an API macOS 15.4 lacks, in all modules at once, and the SF Symbols the code names. |
 
 A release is `v<upstream version>-macos15.<build>`, where the build number is the number of commits on the branch.
 Sparkle compares build numbers, so a fix made here reaches installed copies even when upstream's version is the same.
 
-No step needs an Apple silicon runner: GitHub is often short of them, and drops a job that has waited a quarter
-of an hour for one. An Intel runner builds the app for Apple silicon, and a second copy for Intel that exists only
-to be launched on GitHub's Intel Mac with macOS 15. That launch opens every view and checks that macOS 15 has each
-framework and symbol the app's executables require, none of which depends on the chip. The `MACOS15_BUILD_RUNNER`
-variable (or the release workflow's `runner` choice) moves the app's own build to `macos-26` or `xcode-27`.
+The app is built for Apple silicon only. The runner that compiles it is an Intel one, because GitHub is often short
+of Apple silicon Macs and drops a job that has waited a quarter of an hour for one. The launch on macOS 15 starts
+the app itself, so that job does need an Apple silicon runner: it opens every view and checks that macOS 15 has each
+framework and symbol the app's executables require. The `MACOS15_BUILD_RUNNER` variable (or the release workflow's
+`runner` choice) moves the build to `macos-26` or `xcode-27`.
 
 A sync that finds no free Mac at GitHub fails and is tried again by the next one. A commit pushed here by hand
 needs no run of its own either: any commit that changes what a release is made of is released by the next sync.
