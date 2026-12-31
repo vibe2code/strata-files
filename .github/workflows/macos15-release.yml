@@ -20,6 +20,10 @@ run-name: ${{ inputs.publish == false && 'Build' || 'Release' }} for macOS 15 fr
 # that stays the same from build to build: macOS ties privacy grants (Full Disk Access, Documents), keychain items and
 # the archive service's container to the signature, and an ad-hoc signature changes with every build.
 # Without the certificate the build is signed ad-hoc.
+#
+# Variables (same place, optional):
+#   MACOS15_BUILD_RUNNER     the runner that builds when none is chosen: macos-26 (the default) or xcode-27. Both have
+#                            a macOS SDK the code builds with; switch when GitHub is short of one kind.
 on:
   workflow_dispatch:
     inputs:
@@ -27,6 +31,11 @@ on:
         description: Publish a GitHub Release (installed copies update to it)
         type: boolean
         default: true
+      runner:
+        description: Runner to build on (the app is launched on macos-15 either way)
+        type: choice
+        options: [default, macos-26, xcode-27]
+        default: default
   workflow_call:
     inputs:
       ref:
@@ -54,7 +63,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ (inputs.runner != 'default' && inputs.runner) || vars.MACOS15_BUILD_RUNNER || 'macos-26' }}
     timeout-minutes: 180
     env:
       APP: build/Strata Files.app
@@ -150,6 +159,10 @@ jobs:
                "minimum macOS $(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")"
           echo "architectures: $(lipo -archs "$APP/Contents/MacOS/Strata Files")"
           "$APP/Contents/Helpers/stratafiles" --help | grep -F 'usage: stratafiles '
+          # What the app loads that macOS itself doesn't supply, and what it can do without (weak): a framework
+          # macOS 15 lacks has to be weak, or the app won't start there. The launch job is the proof.
+          otool -L "$APP/Contents/MacOS/Strata Files" | grep -vE '^\s*/(System/Library|usr/lib)/.*\(compatibility' || true
+          otool -L "$APP/Contents/MacOS/Strata Files" | grep -F 'weak' || true
 
       - name: Package
         run: |
