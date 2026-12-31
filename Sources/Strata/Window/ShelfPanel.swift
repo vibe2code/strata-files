@@ -19,7 +19,7 @@ final class ShelfPanel: NSPanel {
         isMovableByWindowBackground = true
         setFrameAutosaveName("StrataShelf")
 
-        let glass = NSGlassEffectView()
+        let glass = Glass.surface()
         glass.cornerRadius = 16
         well.translatesAutoresizingMaskIntoConstraints = false
         let container = NSView()

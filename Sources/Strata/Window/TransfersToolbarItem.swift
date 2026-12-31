@@ -58,7 +58,7 @@ package final class TransfersToolbarItem: NSToolbarItem, NSPopoverDelegate {
         if key != shownIcon {
             shownIcon = key
             image = TransferRing.image(key)
-            style = key.step == nil ? .plain : .prominent
+            if #available(macOS 26.0, *) { style = key.step == nil ? .plain : .prominent }
             visibilityPriority = key.step == nil ? .standard : .high
         }
         let active = queue.jobs.filter { $0.state.isActive }

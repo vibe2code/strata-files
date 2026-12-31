@@ -1,0 +1,81 @@
+# Strata Files for macOS 15
+
+This fork builds [Strata Files](https://github.com/cristipufu/strata-files) for macOS 15.4 and later on Apple
+silicon. Upstream needs macOS 26. Everything here runs on GitHub Actions: no server, no Mac left on.
+
+- **Install**: download `Strata.dmg` from the [latest release](../../../releases/latest) and follow the notes there.
+- **Updates**: installed copies update themselves from this repository's releases (Strata Files ▸ Check for
+  Updates…, or automatically once a day).
+
+## Branches
+
+- `macos15-backport` (the default branch) is upstream plus this fork's changes. Releases are built from it.
+- `main` is upstream's `main` as it was when the fork was made. Nothing here uses it.
+
+## What differs from upstream
+
+- `Package.swift` and `Resources/Info.plist` target macOS 15.4, the first release whose Swift runtime has what the
+  code relies on (isolated deinitializers).
+- Code that uses an API macOS 15 lacks is wrapped in `if #available(macOS 26, *)` with a fallback:
+  Liquid Glass panels use a material (`Sources/Strata/Compatibility`), and Apple Intelligence features report
+  that this Mac doesn't support them, which hides them the way upstream hides them on an Intel Mac.
+- `Resources/Info.plist` points Sparkle at this repository's appcast (`SUFeedURL`) and at this fork's update key
+  (`SUPublicEDKey`).
+- `scripts/build.sh` can sign without the hardened runtime (`STRATA_HARDENED_RUNTIME=0`), which a self-signed
+  certificate needs.
+- Upstream's workflows are removed. This fork's are `.github/workflows/macos15-*.yml`.
+
+## Workflows
+
+| Workflow | When | What |
+| --- | --- | --- |
+| **macOS 15 sync** | four times a day, or by hand | Asks upstream for its latest release. If this branch lacks it: merges it, pushes, and calls the release workflow. |
+| **macOS 15 release** | after a sync, or by hand | Builds on macOS 26, launches the build on macOS 15, signs the update, publishes a GitHub Release with `appcast.xml`. |
+| **macOS 15 availability report** | by hand | Lists every use of an API macOS 15.4 lacks, in all modules at once. |
+
+A release is `v<upstream version>-macos15.<build>`, where the build number is the number of commits on the branch.
+Sparkle compares build numbers, so a fix made here reaches installed copies even when upstream's version is the same.
+
+### When a sync fails
+
+The sync opens an issue and publishes nothing.
+
+- **The merge conflicts.** Upstream changed lines this fork also changed. Merge by hand:
+  `git fetch upstream --tags && git merge v1.2.3`, resolve, keep `.github/workflows` as this branch has it, write
+  the tag into `macos15/UPSTREAM_VERSION`, push, run **macOS 15 release**.
+- **The build fails.** Upstream started using something macOS 15 lacks. Run **macOS 15 availability report** for
+  the full list, add the `#available` checks, push, run **macOS 15 release**.
+- **The launch on macOS 15 fails.** The build is fine but the app misbehaves there; the launch job's artifact holds
+  its log and a picture of the screen.
+
+GitHub turns a scheduled workflow off after 60 days without a commit to the repository and says so by email. Turn
+it back on in the Actions tab.
+
+## Secrets
+
+| Secret | What |
+| --- | --- |
+| `SPARKLE_ED_PRIVATE_KEY` | The EdDSA key that signs updates. Its public half is `SUPublicEDKey` in `Resources/Info.plist`. |
+| `MACOS15_CERT_P12`, `MACOS15_CERT_PASSWORD` | A self-signed code-signing certificate. |
+
+The certificate isn't Apple's: Gatekeeper still treats the app as unnotarized, which is why the first launch needs
+Open Anyway. What it gives is a signature that stays the same from build to build. macOS ties privacy grants (Full
+Disk Access, Desktop and Documents), keychain items and the archive service's container to the signature, and an
+ad-hoc signature changes with every build.
+
+GitHub can't show a secret again. If the update key is lost, make a new pair, put the public half in `Info.plist`,
+and install the next release by hand once: installed copies trust only the old key. If the certificate is lost,
+macOS asks for the privacy grants again after the first update signed with a new one.
+
+```sh
+# A new update key: the secret is the base64 of the 32-byte seed, the public key goes into Info.plist.
+openssl genpkey -algorithm ed25519 -outform DER -out key.der
+tail -c 32 key.der | base64 | gh secret set SPARKLE_ED_PRIVATE_KEY
+openssl pkey -inform DER -in key.der -pubout -outform DER | tail -c 32 | base64
+rm key.der
+```
+
+## Building on your Mac
+
+`scripts/build.sh` works as upstream describes, with Xcode 26.4 or later (the macOS 26.4 SDK) on macOS 15.4 or
+later. A build made this way has no version and never updates itself.

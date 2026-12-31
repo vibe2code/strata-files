@@ -8,6 +8,7 @@ final class MainSplitViewController: NSSplitViewController, ThemeSplitWindowCont
     let status: StatusBarController
     let inspectorItem: NSSplitViewItem
     private let contentItem: NSSplitViewItem
+    private let accessories = SplitAccessories()
 
     init(firstPane: NSViewController, services: BrowserServices) {
         status = StatusBarController(clipboard: services.clipboard)
@@ -24,7 +25,7 @@ final class MainSplitViewController: NSSplitViewController, ThemeSplitWindowCont
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 180
         sidebarItem.maximumThickness = 320
-        sidebarItem.addBottomAlignedAccessoryViewController(SidebarFooterController())
+        accessories.attach(SidebarFooterController(), below: sidebarItem)
 
         // Keep the split view itself out of the shared footer. Closing a pane can leave its old divider in the
         // backing layer, which otherwise shows through the footer in Columns and Disk Usage.
@@ -40,7 +41,7 @@ final class MainSplitViewController: NSSplitViewController, ThemeSplitWindowCont
             panes.view.bottomAnchor.constraint(equalTo: content.view.safeAreaLayoutGuide.bottomAnchor),
         ])
         contentItem.minimumThickness = 320
-        contentItem.addBottomAlignedAccessoryViewController(status)
+        accessories.attach(status, below: contentItem)
 
         inspectorItem.minimumThickness = 240
         inspectorItem.maximumThickness = 440
@@ -54,8 +55,7 @@ final class MainSplitViewController: NSSplitViewController, ThemeSplitWindowCont
     required init?(coder: NSCoder) { fatalError() }
 
     func showAccessory(_ accessory: PaneAccessory?) {
-        guard contentItem.topAlignedAccessoryViewControllers.first !== accessory else { return }
-        contentItem.topAlignedAccessoryViewControllers = accessory.map { [$0] } ?? []
+        accessories.show(accessory, above: contentItem)
     }
 
     override func loadView() {
@@ -73,5 +73,6 @@ final class MainSplitViewController: NSSplitViewController, ThemeSplitWindowCont
     override func viewDidLoad() {
         super.viewDidLoad()
         splitView.autosaveName = "StrataMainSplit"
+        accessories.splitViewDidLoad()
     }
 }

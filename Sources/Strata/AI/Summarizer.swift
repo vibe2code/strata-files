@@ -67,7 +67,7 @@ package nonisolated enum Summarizer {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task {
                 let fallback = keySentences(text: text, titleHint: titleHint)
-                guard preferModel, AIModel.isAvailable else {
+                guard preferModel, AIModel.isAvailable, #available(macOS 26.0, *) else {
                     continuation.yield(fallback)
                     continuation.finish()
                     return
@@ -93,6 +93,7 @@ package nonisolated enum Summarizer {
 
     // MARK: - Model
 
+    @available(macOS 26.0, *)
     package static func schema() throws -> GenerationSchema {
         try Schema.root(Schema.object("Summary", nil, [
             Schema.field("title", "A specific title for the document, at most 8 words", Schema.string()),
@@ -112,6 +113,7 @@ package nonisolated enum Summarizer {
         return tokens * 3  // ~3 characters per token is conservative for English prose.
     }
 
+    @available(macOS 26.0, *)
     package static func modelSummary(text: String, titleHint: String?, yield: @Sendable (DocumentSummary) -> Void) async throws {
         var body = text
         var note: String?

@@ -1,7 +1,7 @@
 import AppKit
 
 /// One tab owns the actions, even when its controls move between the toolbar and the pane header.
-class PaneAccessory: NSSplitViewItemAccessoryViewController {
+class PaneAccessory: NSViewController {
     enum Placement { case toolbar, header }
 
     /// Compress secondary content first. Keep a usable action before allowing the stack to clip.

@@ -1,0 +1,50 @@
+# This fork: notes for coding agents
+
+This branch is upstream Strata Files plus the changes that make it run on macOS 15.4 (see `macos15/README.md`).
+Upstream's `AGENTS.md` still describes the code. Where it and this file disagree about the fork's own work, this
+file wins.
+
+## The one rule: stay mergeable
+
+Every upstream release is merged into this branch by a workflow. A line this fork changes is a line that can conflict,
+so change as few of upstream's lines as possible:
+
+- Put new code in new files: `Sources/Strata/Compatibility/` for the app, `macos15/` for tooling. A call site gets a
+  one-line change that calls into them.
+- Don't reformat, rename, reorder or "improve" upstream code, and don't fix upstream's bugs here: report them upstream.
+- Don't add or change user-facing text. `Localization/en.json` records each string's file and line, and upstream
+  regenerates it: leave it and the other language files alone, even though edits here shift those lines.
+- Don't touch upstream's tests, docs, website or `AGENTS.md`.
+- `.github/workflows/` holds only this fork's `macos15-*.yml`. The sync keeps it that way, and has to: the token a
+  workflow runs with may not push a change to a workflow file.
+
+## Making upstream code work on macOS 15
+
+The deployment target is macOS 15.4 and the SDK is macOS 26, so the compiler names every API macOS 15 lacks.
+
+- Gate it: `if #available(macOS 26.0, *) { … } else { … }`, or add `, #available(macOS 26.0, *)` to an existing
+  `guard`. Mark a function or type that only makes sense on macOS 26 `@available(macOS 26.0, *)` and gate its callers.
+- Give macOS 15 the nearest native behavior, not a stub that does nothing visible. Existing fallbacks:
+  `Glass.surface()` for `NSGlassEffectView`; `SplitAccessories` for `NSSplitViewItemAccessoryViewController` and the
+  split view item's accessory lists; `AIModel.status` answers `.deviceNotEligible`, which makes every Apple
+  Intelligence feature take the path upstream wrote for a Mac that can't run the model.
+- A class can't inherit from a class macOS 15 lacks. Inherit from what both have and wrap it on macOS 26, as
+  `NativeSplitAccessory` wraps a bar.
+- The compiler can't see everything: an SF Symbol that macOS 15 doesn't have draws nothing, Objective-C only warns
+  about a missing API, and a system library (`libarchive`, `libcurl`, `sqlite3`) can lack a function. The
+  availability report workflow lists the symbols; check the others by hand when upstream touches them.
+
+## Building and checking
+
+- This Mac may not be able to build (it needs Xcode 26.4 or later and several gigabytes). The workflows are the
+  build: **macOS 15 availability report** lists every missing `#available` in all modules at once (pick the
+  `macos-26-intel` runner when the Apple silicon ones are busy), and **macOS 15 release** with `publish` off builds the
+  app and launches it on a macOS 15 runner without publishing anything.
+- The launch job's artifact holds a picture of the app's window on macOS 15. Look at it after a change to anything
+  visible: macOS 15 has no Liquid Glass, and a layout that leans on it can look wrong while every check passes.
+- A release is published only by **macOS 15 release** (by hand) or **macOS 15 sync** (on its schedule). Installed
+  copies update to it, so don't publish a build that hasn't launched on macOS 15.
+
+## Commits
+
+Upstream's style: `Area: what changed, in the user's terms`. Use `macOS 15:` as the area for the fork's own work.

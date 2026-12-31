@@ -13,7 +13,7 @@ package final class HeaderMaterialTint: NSObject {
     private var withinWindow = false
 
     package init(_ view: NSView) {
-        nativeTint = (view as? NSGlassEffectView)?.tintColor
+        if #available(macOS 26.0, *) { nativeTint = (view as? NSGlassEffectView)?.tintColor } else { nativeTint = nil }
         nativeBlending = (view as? NSVisualEffectView)?.blendingMode
         nativeMaterial = (view as? NSVisualEffectView)?.material
         fillTint = (view as? NSVisualEffectView).map(NativeHeaderFillTint.init)
@@ -56,7 +56,7 @@ package final class HeaderMaterialTint: NSObject {
         }
         fillTint?.apply(enabled: colored && withinWindow)
         // AppKit owns the material's active state, including in the detached full-screen toolbar.
-        if let glass = view as? NSGlassEffectView {
+        if #available(macOS 26.0, *), let glass = view as? NSGlassEffectView {
             if colored {
                 if appliedOptions != ThemeStyle.options {
                     appliedTint = ThemeStyle.surface(.content).withAlphaComponent(0.38)
@@ -75,8 +75,16 @@ package final class HeaderMaterialTint: NSObject {
         withinWindow = false
         observations.removeAll()
         fillTint?.restore()
-        (view as? NSGlassEffectView)?.tintColor = nativeTint
+        if #available(macOS 26.0, *) { (view as? NSGlassEffectView)?.tintColor = nativeTint }
         if let material = view as? NSVisualEffectView, let nativeBlending { material.blendingMode = nativeBlending }
         if let material = view as? NSVisualEffectView, let nativeMaterial { material.material = nativeMaterial }
+    }
+}
+
+extension NSView {
+    /// Liquid Glass, which macOS 15 doesn't have.
+    var isGlassEffect: Bool {
+        if #available(macOS 26.0, *) { return self is NSGlassEffectView }
+        return false
     }
 }

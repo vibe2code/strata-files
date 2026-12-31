@@ -259,7 +259,12 @@ nonisolated package enum ProcessRunner {
             }
             if let directory = options.workingDirectory {
                 guard directory.hasPrefix("/"), !directory.utf8.contains(0) else { throw POSIXError(.EINVAL) }
-                try checked(posix_spawn_file_actions_addchdir(&actions, directory))
+                if #available(macOS 26.0, *) {
+                    try checked(posix_spawn_file_actions_addchdir(&actions, directory))
+                } else {
+                    // The same call under the name it had before macOS 26.
+                    try checked(posix_spawn_file_actions_addchdir_np(&actions, directory))
+                }
             }
             try place(output.write, at: STDOUT_FILENO)
             if let standardInput { try place(standardInput.fileDescriptor, at: STDIN_FILENO) }

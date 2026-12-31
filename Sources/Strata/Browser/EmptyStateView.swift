@@ -64,7 +64,7 @@ final class EmptyStateView: NSView {
 
 /// Floating glass capsule showing the type-to-filter query.
 final class FilterPill: NSView {
-    private let glass = NSGlassEffectView()
+    private let glass = Glass.surface()
     private let query = NSTextField(labelWithString: "")
     private let count = NSTextField(labelWithString: "")
 

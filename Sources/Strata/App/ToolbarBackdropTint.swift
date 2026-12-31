@@ -50,10 +50,10 @@ package final class ToolbarBackdropTint {
         guard let root = window.contentView else { return }
         func visit(_ view: NSView) {
             guard !(view is NSControl) else { return }
-            if view is NSVisualEffectView || view is NSGlassEffectView {
+            if view is NSVisualEffectView || view.isGlassEffect {
                 var ancestor = view.superview
                 while let candidate = ancestor, candidate !== root {
-                    if candidate is NSVisualEffectView || candidate is NSGlassEffectView { break }
+                    if candidate is NSVisualEffectView || candidate.isGlassEffect { break }
                     if let binding = bindings.object(forKey: candidate) {
                         if binding.ownsCurrentLayer {
                             binding.apply()

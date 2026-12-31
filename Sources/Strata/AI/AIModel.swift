@@ -27,6 +27,8 @@ package nonisolated enum AIModel {
     package static var status: Status {
         if ProcessInfo.processInfo.environment["STRATA_AI_DISABLED"] == "1" { return .disabled }
         guard isAppleSilicon else { return .deviceNotEligible }
+        // macOS 15 has no on-device model: the same answer as a Mac that can't run one.
+        guard #available(macOS 26.0, *) else { return .deviceNotEligible }
         let model = SystemLanguageModel.default
         switch model.availability {
         case .available: return model.supportsLocale() ? .available : .unsupportedLanguage
@@ -44,7 +46,10 @@ package nonisolated enum AIModel {
     package static var isSupported: Bool { status != .deviceNotEligible }
 
     /// Tokens the model can see at once (instructions, prompt and response together).
-    package static var contextSize: Int { isAvailable ? SystemLanguageModel.default.contextSize : 0 }
+    package static var contextSize: Int {
+        guard #available(macOS 26.0, *) else { return 0 }
+        return isAvailable ? SystemLanguageModel.default.contextSize : 0
+    }
 
     /// One sentence for UI, or nil when the model is available.
     package static var explanation: String? {
@@ -86,7 +91,7 @@ package nonisolated enum AIModel {
 /// Turns FoundationModels errors into a sentence for the UI.
 package nonisolated enum AIErrorText {
     package static func describe(_ error: Error) -> String {
-        if let error = error as? LanguageModelSession.GenerationError {
+        if #available(macOS 26.0, *), let error = error as? LanguageModelSession.GenerationError {
             switch error {
             case .exceededContextWindowSize: return String(localized: "The document is too long for the on-device model.")
             case .assetsUnavailable: return String(localized: "Apple Intelligence isn’t ready yet. Try again in a little while.")
